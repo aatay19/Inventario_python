@@ -1002,7 +1002,7 @@ def _limpiar_pdf_txt(texto):
 @login_required
 def lista_abonos(request):
     """Listado completo y detallado de todos los abonos realizados en los eventos del parque con paginación de 10."""
-    if not (hasattr(request.user, 'perfilusuario') and request.user.perfilusuario.rol.lower() in ['soporte', 'parque', 'admin']):
+    if not (hasattr(request.user, 'perfilusuario') and request.user.perfilusuario.rol.lower() in ['soporte', 'parque', 'admin', 'parque_cuadre']):
         messages.error(request, "No tienes permisos para acceder a esta sección.")
         return redirect('index')
 
@@ -1033,7 +1033,7 @@ def lista_abonos(request):
 @login_required
 def generar_pdf_abonos(request):
     """Genera un reporte PDF desglosado en formato lista/tabla de los abonos del parque."""
-    if not (hasattr(request.user, 'perfilusuario') and request.user.perfilusuario.rol.lower() in ['soporte', 'parque', 'admin']):
+    if not (hasattr(request.user, 'perfilusuario') and request.user.perfilusuario.rol.lower() in ['soporte', 'parque', 'admin', 'parque_cuadre']):
         messages.error(request, "No tienes permisos para acceder a esta función.")
         return redirect('index')
 

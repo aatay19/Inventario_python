@@ -229,7 +229,7 @@ def _url_periodo(clave, periodo):
 def estadisticas_parque(request):
     """Estadísticas del parque: eventos, zonas, ítems y recaudación por periodo."""
     perfil = getattr(request.user, 'perfilusuario', None)
-    if not perfil or perfil.rol.lower() not in ('soporte', 'parque', 'admin'):
+    if not perfil or perfil.rol.lower() not in ('soporte', 'parque', 'admin', 'parque_cuadre'):
         messages.error(request, "No tienes permisos para acceder a la sección del Parque.")
         return redirect('index')
 

@@ -7,10 +7,13 @@ import json
 from ..models import Evento
 from .registros_views import actualizar_estados_eventos
 
+ROLES_PARQUE = {'soporte', 'parque', 'admin', 'parque_cuadre'}
+
+
 @login_required
 def dashboard(request):
-    # Verificar que el usuario tenga el rol 'soporte', 'parque' o 'admin'
-    if hasattr(request.user, 'perfilusuario') and request.user.perfilusuario.rol.lower() in ['soporte', 'parque', 'admin']:
+    # Verificar que el usuario tenga el rol de parque o superior
+    if hasattr(request.user, 'perfilusuario') and request.user.perfilusuario.rol.lower() in ROLES_PARQUE:
         actualizar_estados_eventos()
         ahora = timezone.now()
         # Eventos futuros ordenados por inicio
@@ -39,7 +42,7 @@ def dashboard(request):
 
 @login_required
 def proximo_eventos(request):
-    if hasattr(request.user, 'perfilusuario') and request.user.perfilusuario.rol.lower() in ['soporte', 'parque', 'admin']:
+    if hasattr(request.user, 'perfilusuario') and request.user.perfilusuario.rol.lower() in ROLES_PARQUE:
         actualizar_estados_eventos()
         ahora = timezone.now()
         eventos_proximos = Evento.objects.filter(
@@ -57,7 +60,7 @@ def proximo_eventos(request):
 @login_required
 def calendario(request):
     """Vista del calendario con todos los eventos registrados."""
-    if hasattr(request.user, 'perfilusuario') and request.user.perfilusuario.rol.lower() in ['soporte', 'parque', 'admin']:
+    if hasattr(request.user, 'perfilusuario') and request.user.perfilusuario.rol.lower() in ROLES_PARQUE:
         actualizar_estados_eventos()
 
         # Colores por estado

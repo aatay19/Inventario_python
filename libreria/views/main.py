@@ -18,9 +18,9 @@ def hub(request):
 
     # Todos los usuarios entran al hub; solo se filtran las tarjetas de las
     # secciones a las que tienen acceso.
-    ROLES_PARQUE    = {'admin', 'soporte', 'parque'}
+    ROLES_PARQUE    = {'admin', 'soporte', 'parque', 'parque_cuadre'}
     ROLES_NINO      = {'admin', 'soporte', 'control_nino'}
-    ROLES_CAJA      = {'admin', 'soporte', 'supervisor_caja', 'cuadre_caja', 'supervisor_cuadre_caja'}
+    ROLES_CAJA      = {'admin', 'soporte', 'supervisor_caja', 'cuadre_caja', 'supervisor_cuadre_caja', 'parque_cuadre'}
     ROLES_INV       = {'admin', 'soporte', 'almacenista', 'inventario', 'supervisor_inventario'}
 
     secciones = []
@@ -80,7 +80,7 @@ def index(request):
         return redirect('movimientos.entrada')
 
     # Los roles exclusivos de caja solo ven el módulo de Cuadre de Caja.
-    if rol in {'supervisor_caja', 'cuadre_caja'}:
+    if rol in {'supervisor_caja', 'cuadre_caja', 'parque_cuadre'}:
         return redirect('cuadre_caja:index')
 
     total_proveedores = Proveedor.objects.count()

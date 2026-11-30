@@ -113,6 +113,19 @@ class ResumenParqueTests(TestCase):
         self.assertEqual(respuesta.context['total_eventos'], 2)
         self.assertEqual(respuesta.context['total_recaudado'], Decimal('15.00'))
 
+    def test_rol_parque_cuadre_puede_ver_estadisticas(self):
+        usuario = get_user_model().objects.create_user(
+            username='parque-caja', password='clave123'
+        )
+        usuario.perfilusuario.rol = 'parque_cuadre'
+        usuario.perfilusuario.save()
+        self.client.force_login(usuario)
+
+        respuesta = self.client.get(reverse('parque:estadisticas_parque'))
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta.context['total_eventos'], 2)
+
     def test_usuario_sin_permiso_es_redirigido(self):
         usuario = get_user_model().objects.create_user(
             username='visitante', password='clave123'

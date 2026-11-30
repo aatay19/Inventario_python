@@ -12,7 +12,7 @@
     </div>
 
     <!-- ======= SECCIONES DE INVENTARIO (Ocultas para Parque, Control Niño y Cuadre de Caja) ======= -->
-    {% if user.perfilusuario.rol|lower not in 'parque,control_nino,cuadre_caja,supervisor_cuadre_caja,supervisor_caja' %}
+    {% if user.perfilusuario.rol|lower not in 'parque,control_nino,cuadre_caja,supervisor_cuadre_caja,supervisor_caja,parque_cuadre' %}
         
         <!-- ======= BUSCADOR RÁPIDO DE INVENTARIO ======= -->
         <div class="card border-0 shadow-sm mb-4">
@@ -156,7 +156,7 @@
     {% else %}
         <!-- Mensaje de bienvenida contextual según el rol -->
         <div class="text-center py-5">
-            {% if user.perfilusuario.rol|lower in 'cuadre_caja,supervisor_cuadre_caja,supervisor_caja' %}
+            {% if user.perfilusuario.rol|lower in 'cuadre_caja,supervisor_cuadre_caja,supervisor_caja,parque_cuadre' %}
                 <i class="bi bi-cash-stack fs-1 mb-3 d-block" style="color: #0f766e;"></i>
                 <h4 class="fw-bold text-dark">Módulo de Cuadre de Caja</h4>
                 <p class="text-muted">Utiliza el botón superior para ingresar directamente al registro y cuadre de cajas.</p>
@@ -174,7 +174,7 @@
 </div>
 </div>
 
-{% if user.perfilusuario.rol|lower not in 'parque,control_nino,cuadre_caja,supervisor_cuadre_caja,supervisor_caja' %}
+{% if user.perfilusuario.rol|lower not in 'parque,control_nino,cuadre_caja,supervisor_cuadre_caja,supervisor_caja,parque_cuadre' %}
 <!-- Modal Mayor Movimiento -->
 <div class="modal fade" id="modalMayorMovimiento" tabindex="-1" aria-labelledby="modalMayorMovimientoLabel" aria-hidden="true">
   <div class="modal-dialog modal-lg modal-dialog-scrollable">
@@ -235,7 +235,7 @@
 {% endblock %}
 
 {% block scripts %}
-{% if user.perfilusuario.rol|lower not in 'parque,control_nino,cuadre_caja,supervisor_cuadre_caja,supervisor_caja' %}
+{% if user.perfilusuario.rol|lower not in 'parque,control_nino,cuadre_caja,supervisor_cuadre_caja,supervisor_caja,parque_cuadre' %}
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     const inputBusqueda = document.getElementById('buscador-rapido-inventario');
