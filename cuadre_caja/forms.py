@@ -160,7 +160,7 @@ class CierreCajaForm(forms.ModelForm):
 
     class Meta:
         model = CierreCaja
-        fields = ["turno", "nombre_cajera", "tasa", "observaciones"]
+        fields = ["turno", "nombre_cajera", "tasa", "fondo_caja_bs", "observaciones"]
         widgets = {
             "turno": forms.Select(attrs={"class": "form-select"}),
             "nombre_cajera": forms.TextInput(
@@ -170,6 +170,14 @@ class CierreCajaForm(forms.ModelForm):
                 }
             ),
             "tasa": forms.NumberInput(
+                attrs={
+                    "class": "form-control",
+                    "step": "0.01",
+                    "min": "0",
+                    "placeholder": "0.00",
+                }
+            ),
+            "fondo_caja_bs": forms.NumberInput(
                 attrs={
                     "class": "form-control",
                     "step": "0.01",
@@ -189,6 +197,7 @@ class CierreCajaForm(forms.ModelForm):
             "turno": "Turno",
             "nombre_cajera": "Nombre de la cajera",
             "tasa": "Tasa del día (Bs por USD)",
+            "fondo_caja_bs": "Fondo de caja (Bs)",
             "observaciones": "Observaciones",
         }
 
@@ -209,6 +218,9 @@ class CierreCajaForm(forms.ModelForm):
             self.fields["turno"].initial = (
                 TurnoChoices.AM if timezone.localtime().hour < 12 else TurnoChoices.PM
             )
+
+        self.fields["fondo_caja_bs"].required = False
+        self.fields["fondo_caja_bs"].initial = self.fields["fondo_caja_bs"].initial or 0
 
         for valor, etiqueta in MetodoPagoChoices.choices:
             moneda = MONEDA_POR_METODO[valor]
@@ -241,6 +253,14 @@ class CierreCajaForm(forms.ModelForm):
         if tasa is not None and tasa < 0:
             raise forms.ValidationError("La tasa no puede ser negativa.")
         return tasa
+
+    def clean_fondo_caja_bs(self):
+        fondo = self.cleaned_data.get("fondo_caja_bs")
+        if fondo in (None, ""):
+            return 0
+        if fondo < 0:
+            raise forms.ValidationError("El fondo de caja no puede ser negativo.")
+        return fondo
 
     def clean(self):
         cleaned_data = super().clean()

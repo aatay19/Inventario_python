@@ -108,6 +108,12 @@ class CierreCaja(models.Model):
         default=0,
         verbose_name="Tasa del día (Bs/USD)",
     )
+    fondo_caja_bs = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        default=0,
+        verbose_name="Fondo de caja (Bs)",
+    )
     observaciones = models.TextField(blank=True, verbose_name="Observaciones")
     total_bs = models.DecimalField(
         max_digits=14,
@@ -680,6 +686,12 @@ class BorradorCierre(models.Model):
         default=0,
         verbose_name="Tasa del día (Bs/USD)",
     )
+    fondo_caja_bs = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        default=0,
+        verbose_name="Fondo de caja (Bs)",
+    )
     observaciones = models.TextField(blank=True, default="", verbose_name="Observaciones")
     novedades = models.JSONField(
         default=list,
@@ -716,6 +728,7 @@ class BorradorCierre(models.Model):
                 (t.monto_bs for t in self.transacciones.all()),
                 Decimal("0.00"),
             )
+            + (self.fondo_caja_bs or Decimal("0.00"))
         )
 
     @property

@@ -472,12 +472,14 @@ def _reconstruir_borrador_desde_post(caja, hoy, turno, request, payload_post):
 
     nombre = str(payload_post.get("nombre_cajera") or "")[:100]
     tasa = _decimal(payload_post.get("tasa"), "0.01", limite=MAX_DECIMAL_14)
+    fondo_caja_bs = _decimal(payload_post.get("fondo_caja_bs"), "0.01", limite=MAX_DECIMAL_14)
     observaciones = str(payload_post.get("observaciones") or "")
 
     def _volcar(borrador):
         borrador.usuario = request.user
         borrador.nombre_cajera = nombre
         borrador.tasa = tasa
+        borrador.fondo_caja_bs = fondo_caja_bs
         borrador.observaciones = observaciones
         borrador.novedades = _novedades_desde_post(payload_post)
         if "egresos-TOTAL_FORMS" in payload_post:
@@ -1075,6 +1077,7 @@ def _datos_estado_borrador(borrador):
         "actualizado": timezone.localtime(borrador.actualizado_en).strftime("%H:%M:%S"),
         "nombre_cajera": borrador.nombre_cajera,
         "tasa": f"{borrador.tasa:.2f}" if borrador.tasa else "",
+        "fondo_caja_bs": f"{borrador.fondo_caja_bs:.2f}" if borrador.fondo_caja_bs else "",
         "observaciones": borrador.observaciones,
         "transacciones": _serializar_transacciones(borrador),
         "novedades": list(borrador.novedades or []),
@@ -1324,6 +1327,7 @@ def borrador_guardar(request, caja_id, turno):
         borrador.usuario = request.user
         borrador.nombre_cajera = str(payload.get("nombre_cajera") or "")[:100]
         borrador.tasa = _decimal(payload.get("tasa"), "0.01", limite=MAX_DECIMAL_14)
+        borrador.fondo_caja_bs = _decimal(payload.get("fondo_caja_bs"), "0.01", limite=MAX_DECIMAL_14)
         borrador.observaciones = str(payload.get("observaciones") or "")
         novedades = payload.get("novedades")
         if isinstance(novedades, list):
@@ -1584,7 +1588,7 @@ def cerrar_caja(request, caja_id, turno=None):
                             batch_size=500,
                         )
 
-                    cierre.total_bs = total_bs
+                    cierre.total_bs = total_bs + (cierre.fondo_caja_bs or Decimal("0.00"))
                     cierre.total_usd = total_usd
                     cierre.save(update_fields=["total_bs", "total_usd"])
 
@@ -1648,6 +1652,7 @@ def cerrar_caja(request, caja_id, turno=None):
             datos_iniciales = {
                 "nombre_cajera": borrador.nombre_cajera,
                 "tasa": borrador.tasa or None,
+                "fondo_caja_bs": borrador.fondo_caja_bs or None,
                 "observaciones": borrador.observaciones,
             }
             for t in borrador.transacciones.all():
@@ -2100,7 +2105,7 @@ def _recalcular_totales_cierre(cierre):
             total_usd += monto
         else:
             total_bs += monto
-    cierre.total_bs = total_bs
+    cierre.total_bs = total_bs + (cierre.fondo_caja_bs or Decimal("0.00"))
     cierre.total_usd = total_usd
     cierre.save(update_fields=["total_bs", "total_usd"])
 
