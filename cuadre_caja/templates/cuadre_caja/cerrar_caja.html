@@ -762,8 +762,12 @@
                                         {% endfor %}
                                     </tbody>
                                     <tfoot>
-                                        <tr class="fw-bold border-top">
-                                            <td>Total Bs</td>
+                                        <tr class="border-top">
+                                            <td class="text-dark fw-semibold">Fondo de caja</td>
+                                            <td class="text-end text-dark fw-bold monto" id="tabla-fondo-bs">0.00</td>
+                                        </tr>
+                                        <tr class="fw-bold">
+                                            <td>Total Bs <small class="text-muted fw-normal">(incluye fondo)</small></td>
                                             <td class="text-end monto" id="total-bs">0.00</td>
                                         </tr>
                                     </tfoot>
@@ -825,8 +829,8 @@
                         <span class="fw-bold monto" id="resumen-bs">0.00</span>
                     </div>
                     <div class="d-flex justify-content-between small mb-2">
-                        <span class="text-muted">Fondo de caja</span>
-                        <span class="fw-semibold monto" id="resumen-fondo-bs">0.00</span>
+                        <span class="text-dark fw-semibold">Fondo de caja</span>
+                        <span class="fw-bold text-dark monto" id="resumen-fondo-bs">0.00</span>
                     </div>
                     <div class="d-flex justify-content-between small mb-2">
                         <span class="text-muted">Total en dólares</span>
@@ -938,6 +942,7 @@
         const totalUsd = document.getElementById('total-usd');
         const resumenBs = document.getElementById('resumen-bs');
         const resumenFondoBs = document.getElementById('resumen-fondo-bs');
+        const tablaFondoBs = document.getElementById('tabla-fondo-bs');
         const resumenUsd = document.getElementById('resumen-usd');
         const resumenVueltos = document.getElementById('resumen-vueltos');
         const cajaVueltos = document.getElementById('caja-vueltos');
@@ -1019,6 +1024,7 @@
             totalUsd.textContent = usd.toFixed(2);
             resumenBs.textContent = bsTotal.toFixed(2);
             if (resumenFondoBs) resumenFondoBs.textContent = fondoCaja.toFixed(2);
+            if (tablaFondoBs) tablaFondoBs.textContent = fondoCaja.toFixed(2);
             resumenUsd.textContent = usd.toFixed(2);
             if (resumenVueltos) {
                 resumenVueltos.textContent = '- ' + movimientos.restan.toFixed(2);
