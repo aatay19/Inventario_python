@@ -234,6 +234,7 @@ def _resumen_cierres(cierres):
         "total_bs": cero,
         "total_usd": cero,
         "total_equivalente_bs": cero,
+        "total_equivalente_usd": cero,
     }
     resumen_turnos = {
         valor: {
@@ -242,6 +243,7 @@ def _resumen_cierres(cierres):
             "total_bs": cero,
             "total_usd": cero,
             "total_equivalente_bs": cero,
+            "total_equivalente_usd": cero,
         }
         for valor, etiqueta in TurnoChoices.choices
     }
@@ -257,6 +259,7 @@ def _resumen_cierres(cierres):
                 "total_bs": cero,
                 "total_usd": cero,
                 "total_equivalente_bs": cero,
+                "total_equivalente_usd": cero,
             },
         )
         grupo_caja = grupo_departamento["cajas"].setdefault(
@@ -268,6 +271,7 @@ def _resumen_cierres(cierres):
                 "total_bs": cero,
                 "total_usd": cero,
                 "total_equivalente_bs": cero,
+                "total_equivalente_usd": cero,
             },
         )
         grupo_turno = grupo_caja["turnos"].setdefault(
@@ -278,6 +282,7 @@ def _resumen_cierres(cierres):
                 "total_bs": cero,
                 "total_usd": cero,
                 "total_equivalente_bs": cero,
+                "total_equivalente_usd": cero,
             },
         )
 
@@ -286,6 +291,7 @@ def _resumen_cierres(cierres):
             "total_bs": cierre.total_bs,
             "total_usd": cierre.total_usd,
             "total_equivalente_bs": cierre.total_equivalente_bs,
+            "total_equivalente_usd": cierre.total_equivalente_usd,
         }
         for grupo in (
             grupo_turno,
@@ -2579,6 +2585,7 @@ def reportes(request):
                 "total_bs": cero,
                 "total_usd": cero,
                 "total_equivalente_bs": cero,
+                "total_equivalente_usd": cero,
             }
         secciones_departamento.append(grupo)
         departamentos_vistos.add(depto.id)

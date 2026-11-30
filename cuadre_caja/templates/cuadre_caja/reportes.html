@@ -108,7 +108,7 @@
 </div>
 
 <div class="row g-3 mb-4">
-    <div class="col-6 col-md-3">
+    <div class="col-6 col-lg">
         <div class="card cc-card h-100">
             <div class="card-body">
                 <div class="stat-label mb-1">Cierres</div>
@@ -116,7 +116,7 @@
             </div>
         </div>
     </div>
-    <div class="col-6 col-md-3">
+    <div class="col-6 col-lg">
         <div class="card cc-card h-100">
             <div class="card-body">
                 <div class="stat-label mb-1">Total en bolívares</div>
@@ -124,7 +124,7 @@
             </div>
         </div>
     </div>
-    <div class="col-6 col-md-3">
+    <div class="col-6 col-lg">
         <div class="card cc-card h-100">
             <div class="card-body">
                 <div class="stat-label mb-1">Total en dólares</div>
@@ -132,12 +132,21 @@
             </div>
         </div>
     </div>
-    <div class="col-6 col-md-3">
+    <div class="col-6 col-lg">
         <div class="card cc-card h-100">
             <div class="card-body">
                 <div class="stat-label mb-1">Total en Bs</div>
                 <div class="stat-valor">Bs {{ total_general.total_equivalente_bs|floatformat:2 }}</div>
                 <div class="small text-muted">Vueltos restados; crédito e insumos se incluyen en las transacciones en Bs</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-lg">
+        <div class="card cc-card h-100">
+            <div class="card-body">
+                <div class="stat-label mb-1">Total en $</div>
+                <div class="stat-valor">$ {{ total_general.total_equivalente_usd|floatformat:2 }}</div>
+                <div class="small text-muted">Total en Bs entre la tasa del día</div>
             </div>
         </div>
     </div>
@@ -387,6 +396,7 @@
                             <span class="text-muted">Bs {{ grupo.total_bs|floatformat:2 }}</span>
                             <span class="text-muted">USD {{ grupo.total_usd|floatformat:2 }}</span>
                             <span class="fw-semibold">Total Bs {{ grupo.total_equivalente_bs|floatformat:2 }}</span>
+                            <span class="fw-semibold">$ {{ grupo.total_equivalente_usd|floatformat:2 }}</span>
                         </span>
                     </button>
                 </h2>
@@ -404,6 +414,7 @@
                                         <th class="text-end">Total Bs</th>
                                         <th class="text-end">Total USD</th>
                                         <th class="text-end">Total en Bs</th>
+                                        <th class="text-end" title="Total en Bs entre la tasa del día">Total en $</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -422,6 +433,7 @@
                                         <td class="text-end monto">{{ turno_item.total_bs|floatformat:2 }}</td>
                                         <td class="text-end monto">{{ turno_item.total_usd|floatformat:2 }}</td>
                                         <td class="text-end monto">{{ turno_item.total_equivalente_bs|floatformat:2 }}</td>
+                                        <td class="text-end monto">{{ turno_item.total_equivalente_usd|floatformat:2 }}</td>
                                     </tr>
                                     {% endfor %}
                                     <tr class="border-top">
@@ -432,6 +444,7 @@
                                         <td class="text-end small fw-semibold monto">{{ caja_item.total_bs|floatformat:2 }}</td>
                                         <td class="text-end small fw-semibold monto">{{ caja_item.total_usd|floatformat:2 }}</td>
                                         <td class="text-end small fw-semibold monto">{{ caja_item.total_equivalente_bs|floatformat:2 }}</td>
+                                        <td class="text-end small fw-semibold monto">{{ caja_item.total_equivalente_usd|floatformat:2 }}</td>
                                     </tr>
                                     {% endfor %}
                                 </tbody>
@@ -449,6 +462,7 @@
                             <span class="small text-muted">Bs <strong class="text-dark">{{ grupo.total_bs|floatformat:2 }}</strong></span>
                             <span class="small text-muted">USD <strong class="text-dark">{{ grupo.total_usd|floatformat:2 }}</strong></span>
                             <span class="small text-muted">Total en Bs <strong class="text-dark">{{ grupo.total_equivalente_bs|floatformat:2 }}</strong></span>
+                            <span class="small text-muted">Total en $ <strong class="text-dark">{{ grupo.total_equivalente_usd|floatformat:2 }}</strong></span>
                         </div>
                     </div>
                 </div>
@@ -462,6 +476,7 @@
             <span class="small">Bs {{ total_general.total_bs|floatformat:2 }}</span>
             <span class="small">USD {{ total_general.total_usd|floatformat:2 }}</span>
             <span class="small">Total en Bs {{ total_general.total_equivalente_bs|floatformat:2 }}</span>
+            <span class="small">Total en $ {{ total_general.total_equivalente_usd|floatformat:2 }}</span>
         </div>
     </div>
 </div>
@@ -491,6 +506,7 @@
                         <th class="text-end">Total Bs</th>
                         <th class="text-end">Total USD</th>
                         <th class="text-end">Total en Bs</th>
+                        <th class="text-end" title="Total en Bs entre la tasa del día">Total en $</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -501,6 +517,7 @@
                         <td class="text-end monto">{{ item.total_bs|floatformat:2 }}</td>
                         <td class="text-end monto">{{ item.total_usd|floatformat:2 }}</td>
                         <td class="text-end monto">{{ item.total_equivalente_bs|floatformat:2 }}</td>
+                        <td class="text-end monto">{{ item.total_equivalente_usd|floatformat:2 }}</td>
                     </tr>
                     {% endfor %}
                 </tbody>

@@ -1020,6 +1020,52 @@ class ConteoMetodosReporteTests(TestCase):
         self.assertContains(respuesta, "$ 10,00")
 
 
+class TotalEnDolaresReporteTests(TestCase):
+    """El reporte muestra el total en $ como Bs entre la tasa del día."""
+
+    def setUp(self):
+        self.usuario = get_user_model().objects.create_user(
+            username="reporte_total_usd_test", password="clave123"
+        )
+        self.usuario.perfilusuario.rol = "supervisor_cuadre_caja"
+        self.usuario.perfilusuario.save()
+        self.departamento = Departamento.objects.create(
+            nombre="Prueba total USD", slug="prueba-total-usd"
+        )
+        caja = Caja.objects.create(
+            departamento=self.departamento, nombre="Caja total USD", numero=95
+        )
+        CierreCaja.objects.create(
+            caja=caja,
+            fecha=timezone.localdate(),
+            turno="AM",
+            nombre_cajera="Cajera prueba",
+            tasa=Decimal("40.00"),
+            total_bs=Decimal("600.00"),
+            total_usd=Decimal("10.00"),
+        )
+        self.client.force_login(self.usuario)
+
+    def test_total_en_dolares_es_bs_entre_tasa(self):
+        respuesta = self.client.get(reverse("cuadre_caja:reportes"))
+
+        self.assertEqual(respuesta.status_code, 200)
+        total_general = respuesta.context["total_general"]
+        self.assertEqual(total_general["total_equivalente_bs"], Decimal("1000.00"))
+        self.assertEqual(total_general["total_equivalente_usd"], Decimal("25.00"))
+
+        grupo = respuesta.context["secciones_departamento"][0]
+        self.assertEqual(grupo["total_equivalente_usd"], Decimal("25.00"))
+        self.assertEqual(
+            grupo["lista_cajas"][0]["total_equivalente_usd"], Decimal("25.00")
+        )
+        self.assertEqual(
+            grupo["lista_cajas"][0]["lista_turnos"][0]["total_equivalente_usd"],
+            Decimal("25.00"),
+        )
+        self.assertContains(respuesta, "Total en $")
+
+
 class TotalesPorRolTests(TestCase):
     """Sin totales en el resumen de cajas; visibles en el formulario de cuadre."""
 
