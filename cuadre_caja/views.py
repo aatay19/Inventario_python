@@ -84,6 +84,11 @@ TIPOS_MOVIMIENTO = [
         "Vuelto de caja",
         "Dinero devuelto a clientes. Se descuenta del total en Bs de la caja.",
     ),
+    (
+        TipoSalidaChoices.FONDO,
+        "Fondo",
+        "Fondo de caja. Solo monto numérico en Bs; se descuenta del total del cuadre.",
+    ),
 ]
 
 logger = logging.getLogger(__name__)

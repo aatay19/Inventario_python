@@ -610,6 +610,12 @@
                                     <div class="table-responsive">
                                         <table class="table table-sm align-middle mb-0">
                                             <thead class="table-light">
+                                                {% if tarjeta.valor == "FONDO" %}
+                                                <tr>
+                                                    <th class="text-end" style="min-width:140px;">Monto (Bs)</th>
+                                                    <th style="width:44px;"></th>
+                                                </tr>
+                                                {% else %}
                                                 <tr>
                                                     <th style="min-width:120px;">Cédula</th>
                                                     <th style="min-width:130px;">Teléfono</th>
@@ -619,10 +625,18 @@
                                                     <th style="min-width:170px;">Imagen</th>
                                                     <th style="width:44px;"></th>
                                                 </tr>
+                                                {% endif %}
                                             </thead>
                                             <tbody class="cuerpo-egreso" data-tipo="{{ tarjeta.valor }}" data-moneda="{{ tarjeta.moneda }}"{% if tarjeta.corregir %} data-corregir="1"{% endif %}>
                                                 {% for f in tarjeta.forms %}
                                                 <tr class="fila-egreso">
+                                                    {% if tarjeta.valor == "FONDO" %}
+                                                    <td>
+                                                        {{ f.tipo.as_hidden }}{{ f.moneda.as_hidden }}
+                                                        {{ f.monto }}
+                                                        {% for e in f.monto.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+                                                    </td>
+                                                    {% else %}
                                                     <td>
                                                         {% if tarjeta.corregir %}
                                                         <div class="mb-1">{{ f.tipo }}{% for e in f.tipo.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}</div>
@@ -653,6 +667,7 @@
                                                         {{ f.imagen }}
                                                         {% for e in f.imagen.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
                                                     </td>
+                                                    {% endif %}
                                                     <td class="text-center">
                                                         <span class="d-none">{{ f.DELETE }}</span>
                                                         <button type="button" class="btn btn-sm btn-outline-danger btn-quitar-egreso" title="Quitar fila">
@@ -719,6 +734,22 @@
                             <td>{{ egresos_formset.empty_form.monto }}</td>
                             <td>{{ egresos_formset.empty_form.referencia }}</td>
                             <td>{{ egresos_formset.empty_form.imagen }}</td>
+                            <td class="text-center">
+                                <span class="d-none">{{ egresos_formset.empty_form.DELETE }}</span>
+                                <button type="button" class="btn btn-sm btn-outline-danger btn-quitar-egreso" title="Quitar fila">
+                                    <i class="bi bi-trash"></i>
+                                </button>
+                            </td>
+                        </tr>
+                    </template>
+
+                    <template id="plantilla-egreso-fondo">
+                        <tr class="fila-egreso">
+                            <td>
+                                <input type="hidden" name="egresos-__prefix__-tipo" id="id_egresos-__prefix__-tipo" value="FONDO">
+                                <input type="hidden" name="egresos-__prefix__-moneda" id="id_egresos-__prefix__-moneda" value="BS">
+                                {{ egresos_formset.empty_form.monto }}
+                            </td>
                             <td class="text-center">
                                 <span class="d-none">{{ egresos_formset.empty_form.DELETE }}</span>
                                 <button type="button" class="btn btn-sm btn-outline-danger btn-quitar-egreso" title="Quitar fila">
@@ -960,7 +991,7 @@
         }
 
         // Único movimiento de caja: el vuelto, que resta del total en Bs.
-        const TIPO_VUELTO = 'EGRESO';
+        const TIPOS_RESTAN = new Set(['EGRESO', 'FONDO']);
 
         // Solo supervisora/cuadre o soporte pueden editar notas de Pago Móvil.
         const puedeEditarNotasPagoMovil = {{ puede_editar_notas_pago_movil|yesno:"true,false" }};
@@ -981,7 +1012,7 @@
                 if (!porTipo[tipo]) porTipo[tipo] = 0;
                 porTipo[tipo] += monto;
 
-                if (tipo === TIPO_VUELTO) {
+                if (TIPOS_RESTAN.has(tipo)) {
                     resultado.restan += monto;
                 }
             });
@@ -1833,9 +1864,10 @@
         }
 
         function insertarFilaMovimiento(cuerpo, tipo) {
-            if (!plantillaEgreso || !totalFormsEgresos) return null;
+            const plantilla = tipo === 'FONDO' ? plantillaEgresoFondo : plantillaEgreso;
+            if (!plantilla || !totalFormsEgresos) return null;
             const indice = parseInt(totalFormsEgresos.value, 10) || 0;
-            const html = plantillaEgreso.innerHTML
+            const html = plantilla.innerHTML
                 .replace(/__prefix__/g, indice)
                 .replace(/__tipo__/g, tipo);
             cuerpo.insertAdjacentHTML('beforeend', html);
@@ -1996,6 +2028,7 @@
         // ── Reindexar y gestionar filas de movimiento por tipo/moneda ────────
         const totalFormsEgresos = document.getElementById('id_egresos-TOTAL_FORMS');
         const plantillaEgreso = document.getElementById('plantilla-egreso');
+        const plantillaEgresoFondo = document.getElementById('plantilla-egreso-fondo');
 
         function reindexarEgresos() {
             const filas = document.querySelectorAll('.cuerpo-egreso tr.fila-egreso');
@@ -2019,10 +2052,11 @@
                 const cuerpo = document.querySelector(
                     '.cuerpo-egreso[data-tipo="' + tipo + '"][data-moneda="' + moneda + '"]'
                 );
-                if (!cuerpo || !plantillaEgreso) return;
+                const plantilla = tipo === 'FONDO' ? plantillaEgresoFondo : plantillaEgreso;
+                if (!cuerpo || !plantilla) return;
 
                 const indice = parseInt(totalFormsEgresos.value, 10) || 0;
-                const html = plantillaEgreso.innerHTML
+                const html = plantilla.innerHTML
                     .replace(/__prefix__/g, indice)
                     .replace(/__tipo__/g, tipo);
                 cuerpo.insertAdjacentHTML('beforeend', html);

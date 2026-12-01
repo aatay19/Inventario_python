@@ -296,6 +296,7 @@ class DetalleCierre(models.Model):
 
 class TipoSalidaChoices(models.TextChoices):
     EGRESO = "EGRESO", "Egreso"
+    FONDO = "FONDO", "Fondo"
     DEVOLUCION = "DEVOLUCION", "Salida"
     CREDITO = "CREDITO", "Crédito"
     INSUMOS = "INSUMOS", "Insumos"
@@ -305,7 +306,7 @@ class TipoSalidaChoices(models.TextChoices):
 # Efecto de cada tipo de egreso del cuadre sobre el total equivalente.
 # TIPOS_QUE_SUMAN solo se usa para cierres antiguos: los nuevos créditos e
 # insumos entran por las transacciones en Bs.
-TIPOS_QUE_RESTAN = frozenset({TipoSalidaChoices.EGRESO})
+TIPOS_QUE_RESTAN = frozenset({TipoSalidaChoices.EGRESO, TipoSalidaChoices.FONDO})
 TIPOS_QUE_SUMAN = frozenset(
     {
         TipoSalidaChoices.CREDITO,
@@ -334,6 +335,7 @@ class EgresoCierre(models.Model):
         max_length=12,
         choices=[
             (TipoSalidaChoices.EGRESO, "Vuelto de caja"),
+            (TipoSalidaChoices.FONDO, "Fondo"),
             (TipoSalidaChoices.DEVOLUCION, "Salida"),
             (TipoSalidaChoices.CREDITO, "Crédito"),
             (TipoSalidaChoices.INSUMOS, "Insumos"),

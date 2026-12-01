@@ -1247,3 +1247,44 @@ class RolesRestringidosTests(TestCase):
             reverse("control_nino:lista_control_ninos"),
         ):
             self.assertEqual(self.client.get(url).status_code, 302, url)
+
+
+class MovimientoFondoCuadreTests(TestCase):
+    """Verifica la casilla Fondo en Movimientos de caja (solo monto y resta al cuadre)."""
+
+    def setUp(self):
+        self.usuario = _crear_usuario("fondo_cajera", rol="cuadre_caja")
+        self.departamento = Departamento.objects.create(
+            nombre="Depto Fondo", slug="depto-fondo"
+        )
+        self.caja = Caja.objects.create(
+            departamento=self.departamento, nombre="Caja Fondo", numero=10
+        )
+
+    def test_fondo_en_movimientos_solo_pide_monto_y_resta_al_cuadre(self):
+        self.client.force_login(self.usuario)
+        url = reverse("cuadre_caja:cerrar_caja", args=[self.caja.id])
+
+        resp_get = self.client.get(url)
+        self.assertEqual(resp_get.status_code, 200)
+        self.assertContains(resp_get, "Fondo")
+        self.assertContains(resp_get, "plantilla-egreso-fondo")
+        self.assertContains(resp_get, 'data-tipo="FONDO"')
+
+        datos = _post_cierre(
+            tasa="40.00",
+            fondo_caja_bs="0.00",
+            transacciones=[{"metodo_pago": "EFECTIVO_BS", "monto": "200.00"}],
+            egresos=[
+                {"tipo": "EGRESO", "monto": "30.00", "moneda": "BS"},
+                {"tipo": "FONDO", "monto": "20.00", "moneda": "BS"},
+            ],
+        )
+        resp_post = self.client.post(url, datos)
+        self.assertEqual(resp_post.status_code, 302)
+
+        cierre = CierreCaja.objects.get(caja=self.caja, turno="AM")
+        self.assertEqual(cierre.total_bs, Decimal("200.00"))
+        # 30.00 (EGRESO) + 20.00 (FONDO) = 50.00 que restan al cuadre
+        self.assertEqual(cierre.total_vueltos_bs, Decimal("50.00"))
+        self.assertEqual(cierre.total_equivalente_bs, Decimal("150.00"))

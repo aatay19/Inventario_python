@@ -309,6 +309,7 @@ class EgresoCierreForm(forms.ModelForm):
         choices=[
             ("", "Tipo"),
             (TipoSalidaChoices.EGRESO, "Vuelto de caja"),
+            (TipoSalidaChoices.FONDO, "Fondo"),
         ],
         widget=forms.Select(attrs={"class": "form-select form-select-sm"}),
     )
@@ -469,6 +470,7 @@ class EgresoCierreAjusteForm(EgresoCierreForm):
 
     TIPOS_AJUSTE_CHOICES = [
         (TipoSalidaChoices.EGRESO, "Vuelto de caja (Egreso)"),
+        (TipoSalidaChoices.FONDO, "Fondo"),
         (TipoSalidaChoices.DEVOLUCION, "Salida"),
     ]
     TIPOS_LABELS = dict(EgresoCierre._meta.get_field("tipo").choices)
