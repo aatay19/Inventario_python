@@ -2,6 +2,7 @@ from django.contrib.auth.decorators import user_passes_test
 
 ROLES_CUADRE = {'admin', 'soporte', 'supervisor', 'supervisor_caja', 'supervisor_cuadre_caja', 'cuadre_caja', 'parque_cuadre'}
 ROLES_SUPERVISOR = {'admin', 'soporte', 'supervisor', 'supervisor_caja', 'supervisor_cuadre_caja'}
+ROLES_HISTORIAL_SOLO = {'historial_abonos'}
 
 
 def _tiene_perfil(user, roles):
@@ -33,10 +34,28 @@ def es_supervisor_o_superior(user):
     return _tiene_perfil(user, ROLES_SUPERVISOR)
 
 
+def puede_ver_historial(user):
+    """Acceso al historial del cuadre (supervisores o rol de solo historial)."""
+    return es_supervisor_o_superior(user) or _tiene_perfil(user, ROLES_HISTORIAL_SOLO)
+
+
+def puede_ver_cierre_detalle(user):
+    """Acceso al comprobante de cierre (gestores de cuadre o rol de solo historial)."""
+    return puede_gestionar_cuadre(user) or _tiene_perfil(user, ROLES_HISTORIAL_SOLO)
+
+
 cuadre_caja_required = user_passes_test(
     puede_gestionar_cuadre, login_url='index'
 )
 
 supervisor_required = user_passes_test(
     es_supervisor_o_superior, login_url='index'
+)
+
+historial_required = user_passes_test(
+    puede_ver_historial, login_url='hub'
+)
+
+cierre_detalle_required = user_passes_test(
+    puede_ver_cierre_detalle, login_url='hub'
 )

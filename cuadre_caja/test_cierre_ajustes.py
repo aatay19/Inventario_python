@@ -1163,3 +1163,87 @@ class ConcurrenciaCierreTests(TransactionTestCase):
             ).count(),
             cantidad,
         )
+
+
+class RolesRestringidosTests(TestCase):
+    """Verifica el aislamiento de los roles historial_abonos y abonos_estadisticas_nino."""
+
+    def setUp(self):
+        self.usuario_historial_abonos = _crear_usuario(
+            "rol_historial_abonos", rol="historial_abonos"
+        )
+        self.usuario_abonos_nino = _crear_usuario(
+            "rol_abonos_nino", rol="abonos_estadisticas_nino"
+        )
+        self.departamento = Departamento.objects.create(
+            nombre="Depto Roles", slug="depto-roles"
+        )
+        self.caja = Caja.objects.create(
+            departamento=self.departamento, nombre="Caja Roles", numero=9
+        )
+        self.cierre = CierreCaja.objects.create(
+            caja=self.caja,
+            fecha=timezone.localdate(),
+            turno="AM",
+            nombre_cajera="Ana Pérez",
+            usuario=self.usuario_historial_abonos,
+        )
+
+    def test_rol_historial_abonos_solo_ve_historial_y_abonos_fiesta(self):
+        self.client.force_login(self.usuario_historial_abonos)
+
+        hub = self.client.get(reverse("hub"))
+        self.assertEqual(hub.status_code, 200)
+        self.assertContains(hub, "Historial Cuadre de Caja")
+        self.assertContains(hub, "Abonos de Fiesta")
+        self.assertNotContains(hub, "Control Inventario")
+        self.assertNotContains(hub, "Control Niño")
+
+        resp_historial = self.client.get(reverse("cuadre_caja:historial"))
+        self.assertEqual(resp_historial.status_code, 200)
+        self.assertNotContains(resp_historial, "Ajuste caja")
+
+        resp_detalle = self.client.get(
+            reverse("cuadre_caja:cierre_detalle", args=[self.cierre.id])
+        )
+        self.assertEqual(resp_detalle.status_code, 200)
+
+        resp_abonos = self.client.get(reverse("parque:lista_abonos"))
+        self.assertEqual(resp_abonos.status_code, 200)
+
+        # Vistas bloqueadas
+        for url in (
+            reverse("cuadre_caja:index"),
+            reverse("cuadre_caja:reportes"),
+            reverse("cuadre_caja:cierre_ajustar", args=[self.cierre.id]),
+            reverse("parque:calendario"),
+            reverse("control_nino:estadisticas_control_ninos"),
+        ):
+            self.assertEqual(self.client.get(url).status_code, 302, url)
+
+    def test_rol_abonos_estadisticas_nino_solo_ve_abonos_y_estadisticas(self):
+        self.client.force_login(self.usuario_abonos_nino)
+
+        hub = self.client.get(reverse("hub"))
+        self.assertEqual(hub.status_code, 200)
+        self.assertContains(hub, "Abonos de Fiesta")
+        self.assertContains(hub, "Estadísticas Control Niño")
+        self.assertNotContains(hub, "Control Inventario")
+        self.assertNotContains(hub, "Cuadre de Caja")
+
+        resp_abonos = self.client.get(reverse("parque:lista_abonos"))
+        self.assertEqual(resp_abonos.status_code, 200)
+
+        resp_estadisticas = self.client.get(
+            reverse("control_nino:estadisticas_control_ninos")
+        )
+        self.assertEqual(resp_estadisticas.status_code, 200)
+
+        # Vistas bloqueadas
+        for url in (
+            reverse("cuadre_caja:historial"),
+            reverse("cuadre_caja:index"),
+            reverse("parque:calendario"),
+            reverse("control_nino:lista_control_ninos"),
+        ):
+            self.assertEqual(self.client.get(url).status_code, 302, url)

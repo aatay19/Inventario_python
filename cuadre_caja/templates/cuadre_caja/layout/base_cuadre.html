@@ -147,7 +147,7 @@
     <nav class="navbar navbar-expand-lg navbar-dark cc-navbar shadow-sm no-print">
         <div class="container-fluid px-3 px-lg-4">
             <a class="navbar-brand fw-bold d-flex align-items-center gap-2"
-                href="{% url 'cuadre_caja:index' %}">
+                href="{% if cuadre_puede_gestionar %}{% url 'cuadre_caja:index' %}{% else %}{% url 'cuadre_caja:historial' %}{% endif %}">
                 <span class="d-inline-flex align-items-center justify-content-center rounded-3 bg-white bg-opacity-25"
                     style="width: 38px; height: 38px;">
                     <i class="bi bi-cash-stack"></i>
@@ -171,10 +171,12 @@
                     <i class="bi bi-exclamation-triangle me-1"></i> Novedades
                 </a>
                 {% endif %}
-                {% if cuadre_es_supervisor %}
+                {% if cuadre_puede_ver_historial %}
                 <a href="{% url 'cuadre_caja:historial' %}" class="btn btn-sm btn-outline-light">
                     <i class="bi bi-clock-history me-1"></i> Historial
                 </a>
+                {% endif %}
+                {% if cuadre_es_supervisor %}
                 <a href="{% url 'cuadre_caja:reportes' %}" class="btn btn-sm btn-outline-light">
                     <i class="bi bi-bar-chart-line me-1"></i> Reportes
                 </a>

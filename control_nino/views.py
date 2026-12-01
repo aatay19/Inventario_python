@@ -18,7 +18,11 @@ from .models import (
     TIEMPO_MAXIMO_NINO, MAX_RECARGAS_NINO, MAX_RECARGAS_FIESTA,
 )
 from .forms import ControlNinoForm, FiestaForm, NovedadManualForm
-from .permissions import control_nino_required, control_nino_gestion_required
+from .permissions import (
+    control_nino_estadisticas_required,
+    control_nino_gestion_required,
+    control_nino_required,
+)
 
 
 def _rango_dia(dia):
@@ -740,8 +744,7 @@ PRECIO_NINO_90 = 6.99
 
 
 @login_required
-@control_nino_required
-@control_nino_gestion_required
+@control_nino_estadisticas_required
 def estadisticas_control_ninos(request):
     """Estadísticas agrupadas por periodo (día, semanal, mensual, anual) con recaudación estimada."""
     _finalizar_vencidos()

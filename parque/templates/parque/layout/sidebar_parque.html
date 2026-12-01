@@ -7,6 +7,7 @@
     </div>
 
     <ul class="nav flex-column px-2">
+        {% if user.perfilusuario.rol|lower not in 'historial_abonos,abonos_estadisticas_nino' %}
         <!-- Calendario -->
         <li class="nav-item mb-1">
             <a class="nav-link d-flex align-items-center px-3 py-2 {% if request.resolver_match.url_name == 'calendario' %}active-park{% endif %}" href="{% url 'parque:calendario' %}">
@@ -26,6 +27,7 @@
                 <i class="bi bi-bar-chart-line me-3 opacity-75"></i> Estadísticas
             </a>
         </li>
+        {% endif %}
 
         <!-- Abonos Realizados -->
         <li class="nav-item mb-1">
@@ -34,6 +36,7 @@
             </a>
         </li>
 
+        {% if user.perfilusuario.rol|lower not in 'historial_abonos,abonos_estadisticas_nino' %}
         {% comment %}
         <!-- Dashboard -->
         <li class="nav-item mb-1">
@@ -69,6 +72,7 @@
                 <li><a class="nav-link small py-2" href="{% url 'parque:lista_combos' %}">➤ Ver Combos</a></li>
             </ul>
         </li>
+        {% endif %}
 
         <!-- Menú Principal (Hub) -->
         <li class="nav-item mt-5 pt-4 border-top border-secondary border-opacity-25">

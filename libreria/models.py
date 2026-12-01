@@ -155,6 +155,8 @@ class PerfilUsuario(models.Model):
         ('cuadre_caja', 'Cuadre de Caja'),
         ('supervisor_cuadre_caja', 'Supervisor Cuadre Caja'),
         ('parque_cuadre', 'Parque y Cuadre de Caja'),
+        ('historial_abonos', 'Historial Cuadre y Abonos Fiesta'),
+        ('abonos_estadisticas_nino', 'Abonos Fiesta y Estadísticas Control Niño'),
     ]
  
     user = models.OneToOneField(User, on_delete=models.CASCADE, verbose_name="Usuario")

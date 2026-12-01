@@ -13,9 +13,15 @@
             </p>
         </div>
         <div class="d-flex flex-wrap gap-2 align-items-center">
+            {% if user.perfilusuario.rol|lower == 'abonos_estadisticas_nino' %}
+            <a href="{% url 'hub' %}" class="btn btn-outline-secondary shadow-sm">
+                <i class="bi bi-grid-3x3-gap-fill me-1"></i> Menú Principal
+            </a>
+            {% else %}
             <a href="{% url 'control_nino:lista_control_ninos' %}" class="btn btn-outline-secondary shadow-sm">
                 <i class="bi bi-arrow-left me-1"></i> Volver a Monitoreo
             </a>
+            {% endif %}
         </div>
     </div>
 

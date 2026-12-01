@@ -69,8 +69,10 @@ from .models import (
     TurnoChoices,
 )
 from .permissions import (
+    cierre_detalle_required,
     cuadre_caja_required,
     es_supervisor_o_superior,
+    historial_required,
     supervisor_required,
 )
 
@@ -2051,7 +2053,7 @@ def cierre_cuadre_actualizar(request, cierre_id):
     return redirect("cuadre_caja:cierre_detalle", cierre_id=cierre_id)
 
 
-@cuadre_caja_required
+@cierre_detalle_required
 def cierre_detalle(request, cierre_id):
     """Comprobante de un cierre registrado."""
     cierre = _obtener_cierre_completo(cierre_id)
@@ -2426,7 +2428,7 @@ def cierre_ajustar(request, cierre_id):
     return render(request, "cuadre_caja/cierre_ajustar.html", contexto)
 
 
-@supervisor_required
+@historial_required
 def historial(request):
     """Listado de cierres con filtros por departamento, turno, cajera y fecha."""
     form = CierreHistorialFiltroForm(request.GET or None)

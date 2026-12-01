@@ -9,6 +9,7 @@
         <p class="text-muted mb-0">Consulta los cierres registrados por departamento, turno, cajera y fecha.</p>
     </div>
     <div class="d-flex flex-wrap gap-2">
+        {% if cuadre_es_supervisor %}
         <button type="button" class="btn btn-outline-warning" data-bs-toggle="modal" data-bs-target="#modal-seleccionar-ajuste">
             <i class="bi bi-sliders me-1"></i> Ajuste caja
         </button>
@@ -18,6 +19,11 @@
         <a href="{% url 'cuadre_caja:index' %}" class="btn btn-outline-success">
             <i class="bi bi-grid me-1"></i> Ir a departamentos
         </a>
+        {% else %}
+        <a href="{% url 'hub' %}" class="btn btn-outline-secondary">
+            <i class="bi bi-grid-3x3-gap-fill me-1"></i> Menú Principal
+        </a>
+        {% endif %}
     </div>
 </div>
 
@@ -179,6 +185,7 @@
                                 </td>
                                 <td class="text-end pe-3">
                                     <div class="d-inline-flex gap-1">
+                                        {% if cuadre_es_supervisor %}
                                         <button type="button"
                                             class="btn btn-sm btn-outline-primary btn-revision-pago-movil text-nowrap"
                                             data-cierre-id="{{ cierre.id }}"
@@ -187,10 +194,12 @@
                                             title="Revisión de pago móvil">
                                             <i class="bi bi-cash-check me-1"></i> Revisión de pago móvil
                                         </button>
+                                        {% endif %}
                                         <a href="{% url 'cuadre_caja:cierre_detalle' cierre.id %}"
                                             class="btn btn-sm btn-outline-success" title="Ver cierre">
                                             <i class="bi bi-eye"></i>
                                         </a>
+                                        {% if cuadre_es_supervisor %}
                                         <a href="{% url 'cuadre_caja:cierre_ajustar' cierre.id %}"
                                             class="btn btn-sm btn-outline-warning" title="Ajustar cierre">
                                             <i class="bi bi-sliders"></i>
@@ -204,6 +213,7 @@
                                                 <i class="bi bi-trash"></i>
                                             </button>
                                         </form>
+                                        {% endif %}
                                     </div>
                                 </td>
                             </tr>

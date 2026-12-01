@@ -25,6 +25,54 @@ def hub(request):
 
     secciones = []
 
+    if rol == 'historial_abonos':
+        secciones.extend([
+            {
+                'nombre': 'Historial Cuadre de Caja',
+                'descripcion': 'Consulta de cierres registrados y comprobantes en modo lectura.',
+                'url_name': 'cuadre_caja:historial',
+                'icono': 'bi-clock-history',
+                'color': 'warning',
+                'gradiente': 'linear-gradient(135deg, #fbbc04, #e37400)',
+            },
+            {
+                'nombre': 'Abonos de Fiesta',
+                'descripcion': 'Consulta y reporte PDF de los abonos realizados en eventos.',
+                'url_name': 'parque:lista_abonos',
+                'icono': 'bi-cash-stack',
+                'color': 'danger',
+                'gradiente': 'linear-gradient(135deg, #ea4335, #b71c1c)',
+            },
+        ])
+        return render(request, 'hub.html', {
+            'secciones': secciones,
+            'nombre_usuario': request.user.first_name or request.user.username,
+        })
+
+    if rol == 'abonos_estadisticas_nino':
+        secciones.extend([
+            {
+                'nombre': 'Abonos de Fiesta',
+                'descripcion': 'Consulta y reporte PDF de los abonos realizados en eventos.',
+                'url_name': 'parque:lista_abonos',
+                'icono': 'bi-cash-stack',
+                'color': 'danger',
+                'gradiente': 'linear-gradient(135deg, #ea4335, #b71c1c)',
+            },
+            {
+                'nombre': 'Estadísticas Control Niño',
+                'descripcion': 'Indicadores por periodo y recaudación estimada de Control Niño.',
+                'url_name': 'control_nino:estadisticas_control_ninos',
+                'icono': 'bi-bar-chart-line-fill',
+                'color': 'success',
+                'gradiente': 'linear-gradient(135deg, #34a853, #1b5e20)',
+            },
+        ])
+        return render(request, 'hub.html', {
+            'secciones': secciones,
+            'nombre_usuario': request.user.first_name or request.user.username,
+        })
+
     if rol in ROLES_INV or not rol:
         secciones.append({
             'nombre': 'Control Inventario',
@@ -82,6 +130,9 @@ def index(request):
     # Los roles exclusivos de caja solo ven el módulo de Cuadre de Caja.
     if rol in {'supervisor_caja', 'cuadre_caja', 'parque_cuadre'}:
         return redirect('cuadre_caja:index')
+
+    if rol in {'historial_abonos', 'abonos_estadisticas_nino'}:
+        return redirect('hub')
 
     total_proveedores = Proveedor.objects.count()
     total_productos = Inventario.objects.count()

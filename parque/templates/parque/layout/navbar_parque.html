@@ -5,7 +5,7 @@
                 <i class="bi bi-list fs-3"></i>
             </button>
             <!-- Link actualizado al calendario del parque -->
-            <a href="{% url 'parque:calendario' %}" class="text-decoration-none text-dark">
+            <a href="{% if request.user.perfilusuario.rol|lower in 'historial_abonos,abonos_estadisticas_nino' %}{% url 'parque:lista_abonos' %}{% else %}{% url 'parque:calendario' %}{% endif %}" class="text-decoration-none text-dark">
                 <h5 class="m-0">Gestión de Parque</h5>
             </a>
         </div>
