@@ -1,0 +1,823 @@
+"""
+Capa de servicio del módulo cuadre_caja.
+
+Centraliza la escritura de movimientos, egresos y ajustes de supervisora
+garantizando que toda validación de estado ocurre DENTRO de una transacción
+atómica y DESPUÉS de bloquear el registro correspondiente con select_for_update().
+
+Reglas de diseño:
+- Nunca lanzar Http404 ni retornar HttpResponse: eso es responsabilidad de la vista.
+- Comunicar rechazos de negocio mediante las excepciones de dominio definidas aquí.
+- Cada función es la única puerta de entrada para su operación; las vistas no
+  deben llamar a .save() directamente sobre los modelos relevantes.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+from django.contrib.auth.models import User
+from django.db import transaction
+from django.utils import timezone
+
+from .models import (
+    AjusteSupervisora,
+    Caja,
+    CierreCaja,
+    CierreTransaccion,
+    EgresoCierre,
+    EgresoGeneral,
+    EstadoSesionChoices,
+    MONEDA_BS,
+    MONEDA_POR_METODO,
+    MONEDA_USD,
+    MetodoPagoChoices,
+    NovedadCierre,
+    TipoAjusteChoices,
+    TipoSalidaChoices,
+)
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Excepciones de dominio
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+class CajaError(Exception):
+    """Base de todas las excepciones de negocio del módulo de caja.
+
+    Las vistas capturan esta jerarquía para devolver una respuesta controlada
+    sin que el error llegue al usuario como un 500.
+    """
+
+    http_status: int = 400
+
+    def __init__(self, mensaje: str, *, codigo: str = "ERROR_CAJA"):
+        super().__init__(mensaje)
+        self.mensaje = mensaje
+        self.codigo = codigo
+
+
+class SesionCerradaError(CajaError):
+    """La sesión de caja ya fue cerrada y no admite nuevos movimientos."""
+
+    http_status = 409
+
+    def __init__(self, mensaje: str = "La sesión ya fue cerrada y no admite nuevos movimientos."):
+        super().__init__(mensaje, codigo="SESION_CERRADA")
+
+
+class CierreAprobadoError(CajaError):
+    """El cierre tiene cuadre_si_no == 'SI' y no puede ser modificado por este rol."""
+
+    http_status = 403
+
+    def __init__(self, mensaje: str = "El cierre ya fue aprobado y no puede modificarse."):
+        super().__init__(mensaje, codigo="CIERRE_APROBADO")
+
+
+class OperacionNoPermitidaError(CajaError):
+    """El usuario no tiene el rol necesario para esta operación."""
+
+    http_status = 403
+
+    def __init__(self, mensaje: str = "No tienes permiso para realizar esta operación."):
+        super().__init__(mensaje, codigo="SIN_PERMISO")
+
+
+class DatosInvalidosError(CajaError):
+    """Los datos enviados no superan la validación de negocio."""
+
+    http_status = 400
+
+    def __init__(self, mensaje: str = "Los datos del movimiento son inválidos."):
+        super().__init__(mensaje, codigo="DATOS_INVALIDOS")
+
+
+# ??????????????????????????????????????????????????????????????????????????????
+# Helpers internos
+# ??????????????????????????????????????????????????????????????????????????????
+
+MAX_DECIMAL_14 = Decimal("999999999999.99")
+
+
+def _acotar(valor: Decimal) -> Decimal:
+    if valor > MAX_DECIMAL_14:
+        return MAX_DECIMAL_14
+    if valor < -MAX_DECIMAL_14:
+        return -MAX_DECIMAL_14
+    return valor
+
+
+def _es_admin_o_soporte(usuario: User) -> bool:
+    rol = getattr(getattr(usuario, "perfilusuario", None), "rol", "") or ""
+    return bool(usuario.is_superuser) or rol.lower() in {"admin", "soporte"}
+
+
+def _validar_sesion_abierta(cierre: CierreCaja) -> None:
+    """Verifica que la sesión siga abierta.
+
+    Debe llamarse dentro de un transaction.atomic() con el cierre ya bloqueado
+    por select_for_update().
+    """
+    if not cierre.esta_abierta:
+        raise SesionCerradaError(
+            f"La sesión de {cierre.caja.nombre} ({cierre.get_turno_display()}) "
+            f"del {cierre.fecha:%d/%m/%Y} ya fue cerrada."
+        )
+
+
+def _validar_cierre_ajustable(cierre: CierreCaja, usuario: User) -> None:
+    """Verifica que el cierre pueda recibir ajustes de supervisora.
+
+    Debe llamarse dentro de un transaction.atomic() con el cierre ya bloqueado
+    por select_for_update().
+
+    Lanza:
+        CierreAprobadoError ? si cuadre_si_no == 'SI' y el usuario no es admin/soporte.
+    """
+    if cierre.cuadre_si_no == "SI" and not _es_admin_o_soporte(usuario):
+        raise CierreAprobadoError(
+            "El cierre ya fue aprobado (cuadre = S?). "
+            "Solo admin o soporte pueden ajustarlo."
+        )
+
+
+def _redondear(valor) -> Decimal:
+    from decimal import ROUND_HALF_UP
+    if valor is None:
+        return Decimal("0.00")
+    return Decimal(valor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+# ??????????????????????????????????????????????????????????????????????????????
+# Servicio: sesión de caja (CierreCaja en estado ABIERTA)
+# ??????????????????????????????????????????????????????????????????????????????
+
+
+def abrir_o_obtener_sesion(
+    *,
+    caja: Caja,
+    fecha,
+    turno: str,
+    usuario: User | None = None,
+    nombre_cajera: str = "",
+    tasa: Decimal = Decimal("0.00"),
+    fondo_caja_bs: Decimal = Decimal("0.00"),
+    observaciones: str = "",
+) -> CierreCaja:
+    """Abre la sesión del turno o devuelve la existente.
+
+    La sesión es un CierreCaja con estado ABIERTA. La caja se bloquea con
+    select_for_update() para que dos peticiones simult?neas no creen sesiones
+    duplicadas para el mismo turno.
+    """
+    with transaction.atomic():
+        caja_bloqueada = Caja.objects.select_for_update().get(pk=caja.pk)
+        cierre, _ = CierreCaja.objects.select_for_update().get_or_create(
+            caja=caja_bloqueada,
+            fecha=fecha,
+            turno=turno,
+            defaults={
+                "estado": EstadoSesionChoices.ABIERTA,
+                "usuario": usuario,
+                "nombre_cajera": str(nombre_cajera or "")[:100],
+                "tasa": _acotar(tasa or Decimal("0.00")),
+                "fondo_caja_bs": _acotar(fondo_caja_bs or Decimal("0.00")),
+                "observaciones": str(observaciones or ""),
+            },
+        )
+        if cierre.esta_abierta and usuario is not None and cierre.usuario_id is None:
+            cierre.usuario = usuario
+            cierre.save(update_fields=["usuario"])
+    return cierre
+
+
+def registrar_movimiento_sesion(
+    *,
+    caja: Caja,
+    fecha,
+    turno: str,
+    usuario: User,
+    nombre_cajera: str = "",
+    tasa: Decimal = Decimal("0.00"),
+    fondo_caja_bs: Decimal = Decimal("0.00"),
+    observaciones: str = "",
+    novedades: list | None = None,
+    movimientos: list | None = None,
+    transacciones: list[dict] | None = None,
+    revision_cliente: int | None = None,
+) -> CierreCaja:
+    """Guarda parcialmente el avance de una sesión abierta.
+
+    Bloquea la caja y la sesión, valida que siga ABIERTA y reemplaza las
+    transacciones, egresos y novedades cuando se env?an expl?citamente. Los
+    valores ``None`` conservan lo que ya est? guardado.
+
+    Raises:
+        SesionCerradaError — la sesión ya está CERRADA.
+        ConflictoRevisionError ? otro usuario guard? antes.
+    """
+    with transaction.atomic():
+        caja_bloqueada = Caja.objects.select_for_update().get(pk=caja.pk)
+        cierre, creado = CierreCaja.objects.select_for_update().get_or_create(
+            caja=caja_bloqueada,
+            fecha=fecha,
+            turno=turno,
+            defaults={
+                "estado": EstadoSesionChoices.ABIERTA,
+                "usuario": usuario,
+                "nombre_cajera": str(nombre_cajera or "")[:100],
+                "tasa": _acotar(tasa or Decimal("0.00")),
+                "fondo_caja_bs": _acotar(fondo_caja_bs or Decimal("0.00")),
+                "observaciones": str(observaciones or ""),
+            },
+        )
+        if not creado:
+            _validar_sesion_abierta(cierre)
+            if revision_cliente is not None and cierre.revision != revision_cliente:
+                raise ConflictoRevisionError(cierre)
+
+        cierre.usuario = usuario
+        cierre.nombre_cajera = str(nombre_cajera or "")[:100]
+        cierre.tasa = _acotar(tasa or Decimal("0.00"))
+        cierre.fondo_caja_bs = _acotar(fondo_caja_bs or Decimal("0.00"))
+        cierre.observaciones = str(observaciones or "")
+        cierre.revision = (cierre.revision or 0) + 1
+        cierre.save()
+
+        if transacciones is not None:
+            _reemplazar_transacciones(cierre, transacciones, usuario)
+        if movimientos is not None:
+            _reemplazar_egresos(cierre, movimientos, usuario)
+        if novedades is not None:
+            _reemplazar_novedades(cierre, novedades, usuario)
+
+        _recalcular_totales(cierre)
+    return cierre
+
+
+def _reemplazar_transacciones(cierre: CierreCaja, transacciones: list, usuario: User) -> None:
+    cierre.transacciones.all().delete()
+    nuevas = []
+    for item in transacciones:
+        if not isinstance(item, dict):
+            continue
+        metodo = str(item.get("metodo_pago") or "").strip()[:20]
+        monto_raw = item.get("monto")
+        try:
+            monto = _acotar(Decimal(str(monto_raw or "0")))
+        except Exception:
+            monto = Decimal("0.00")
+        banco = str(item.get("banco") or "")[:100]
+        ref = str(item.get("ref") or "")[:100]
+        notas = str(item.get("notas") or "")[:255]
+        if not any([banco, ref.strip(), notas.strip(), monto > 0]):
+            continue
+        nuevas.append(
+            CierreTransaccion(
+                cierre=cierre,
+                metodo_pago=metodo,
+                banco=banco,
+                monto=monto if monto > 0 else Decimal("0.00"),
+                ref=ref,
+                notas=notas,
+                creado_por=usuario,
+            )
+        )
+    if nuevas:
+        CierreTransaccion.objects.bulk_create(nuevas, batch_size=500)
+
+
+def _reemplazar_egresos(cierre: CierreCaja, movimientos: list, usuario: User) -> None:
+    cierre.egresos.all().delete()
+    nuevos = []
+    for item in movimientos:
+        if not isinstance(item, dict):
+            continue
+        tipo = str(item.get("tipo") or TipoSalidaChoices.EGRESO)[:12]
+        if tipo not in {valor for valor, _ in TipoSalidaChoices.choices}:
+            tipo = TipoSalidaChoices.EGRESO
+        moneda = str(item.get("moneda") or MONEDA_BS).upper()
+        if moneda not in {MONEDA_BS, MONEDA_USD}:
+            moneda = MONEDA_BS
+        try:
+            monto = _acotar(Decimal(str(item.get("monto") or "0")))
+        except Exception:
+            monto = Decimal("0.00")
+        cedula = str(item.get("cedula") or "")[:20]
+        telefono = str(item.get("telefono") or "")[:30]
+        banco = str(item.get("banco") or "")[:100]
+        referencia = str(item.get("referencia") or "")[:100]
+        if not any([monto > 0, cedula, telefono, banco, referencia]):
+            continue
+        nuevos.append(
+            EgresoCierre(
+                cierre=cierre,
+                tipo=tipo,
+                cedula=cedula,
+                telefono=telefono,
+                banco=banco,
+                moneda=moneda,
+                monto=monto if monto > 0 else Decimal("0.00"),
+                referencia=referencia,
+                creado_por=usuario,
+            )
+        )
+    if nuevos:
+        EgresoCierre.objects.bulk_create(nuevos, batch_size=500)
+
+
+def _reemplazar_novedades(cierre: CierreCaja, novedades: list, usuario: User) -> None:
+    cierre.novedades.all().delete()
+    nuevas = []
+    for item in novedades:
+        if not isinstance(item, dict):
+            continue
+        metodo = str(item.get("metodo_pago") or "").strip()[:20]
+        try:
+            monto = _acotar(Decimal(str(item.get("monto") or "0")))
+        except Exception:
+            monto = Decimal("0.00")
+        ref = str(item.get("ref") or "")[:100]
+        if monto <= 0 and not ref.strip():
+            continue
+        nuevas.append(
+            NovedadCierre(
+                cierre=cierre,
+                metodo_pago=metodo,
+                banco=str(item.get("banco") or "")[:100],
+                monto=monto if monto > 0 else Decimal("0.00"),
+                ref=ref,
+                notas=str(item.get("notas") or "")[:255],
+                usuario=usuario,
+            )
+        )
+    if nuevas:
+        NovedadCierre.objects.bulk_create(nuevas, batch_size=500)
+
+
+def cerrar_sesion_caja(
+    *,
+    cierre_id: int,
+    usuario: User,
+    cierre_form,
+    egresos_formset,
+    transacciones_formset,
+    imagenes_formset,
+    novedades_iniciales: list | None = None,
+) -> CierreCaja:
+    """Cierra una sesión ABIERTA de forma atómica y guarda el snapshot final.
+
+    Pasos dentro de transaction.atomic():
+      1. Bloquea el CierreCaja por PK con select_for_update().
+      2. Valida que siga ABIERTA.
+      3. Copia los datos del formulario, reemplaza movimientos, transacciones,
+         im?genes y novedades.
+      4. Recalcula totales (incluye fondo_caja_bs) y marca CERRADA con
+         cerrado_en / cerrado_por.
+
+    Raises:
+        SesionCerradaError — la sesión ya fue cerrada.
+        DatosInvalidosError ? los formularios no son v?lidos.
+    """
+    if not (
+        cierre_form.is_valid()
+        and egresos_formset.is_valid()
+        and transacciones_formset.is_valid()
+        and imagenes_formset.is_valid()
+    ):
+        raise DatosInvalidosError("Los datos del cierre contienen errores.")
+
+    with transaction.atomic():
+        cierre = (
+            CierreCaja.objects.select_for_update()
+            .select_related("caja__departamento")
+            .get(pk=cierre_id)
+        )
+        _validar_sesion_abierta(cierre)
+
+        cd = cierre_form.cleaned_data
+        cierre.nombre_cajera = str(cd.get("nombre_cajera") or "")[:100]
+        cierre.tasa = _acotar(cd.get("tasa") or Decimal("0.00"))
+        cierre.fondo_caja_bs = _acotar(cd.get("fondo_caja_bs") or Decimal("0.00"))
+        cierre.observaciones = str(cd.get("observaciones") or "")
+        cierre.usuario = usuario
+        cierre.cerrado_por = usuario
+        cierre.cerrado_en = timezone.now()
+        cierre.estado = EstadoSesionChoices.CERRADA
+        cierre.revision = (cierre.revision or 0) + 1
+        cierre.save()
+
+        cierre.egresos.all().delete()
+        egresos_formset.instance = cierre
+        egresos_formset.save()
+        for egreso in egresos_formset.new_objects:
+            egreso.creado_por = usuario
+        if egresos_formset.new_objects:
+            EgresoCierre.objects.bulk_update(egresos_formset.new_objects, ["creado_por"])
+
+        cierre.transacciones.all().delete()
+        transacciones_formset.instance = cierre
+        guardadas = transacciones_formset.save(commit=False)
+        nuevas = []
+        for transaccion in guardadas:
+            transaccion.cierre = cierre
+            transaccion.creado_por = usuario
+            nuevas.append(transaccion)
+        if nuevas:
+            CierreTransaccion.objects.bulk_create(nuevas, batch_size=500)
+
+        imagenes_formset.instance = cierre
+        imagenes_formset.save()
+
+        cierre.novedades.all().delete()
+        if novedades_iniciales:
+            NovedadCierre.objects.bulk_create(
+                [
+                    NovedadCierre(cierre=cierre, usuario=usuario, **novedad)
+                    for novedad in novedades_iniciales
+                ],
+                batch_size=500,
+            )
+
+        _recalcular_totales(cierre)
+    return cierre
+
+
+class ConflictoRevisionError(CajaError):
+    """Otro usuario guard? la sesión antes: el cliente debe sincronizarse."""
+
+    http_status = 409
+
+    def __init__(self, cierre: CierreCaja):
+        super().__init__(
+            "Otro usuario actualiz? la sesión. Sincroniza antes de guardar.",
+            codigo="CONFLICTO_REVISION",
+        )
+        self.cierre = cierre
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Servicio: EgresoGeneral (independiente, sin sesión de caja)
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+def registrar_egreso_general(
+    *,
+    usuario: User,
+    tipo: str,
+    motivo: str,
+    monto: Decimal,
+    moneda: str = MONEDA_BS,
+    cedula: str = "",
+    telefono: str = "",
+    banco: str = "",
+    referencia: str = "",
+    tasa_dia: Decimal | None = None,
+    imagen=None,
+) -> EgresoGeneral:
+    """Registra un EgresoGeneral (egreso, devolución o abono) de forma atómica.
+
+    EgresoGeneral no pertenece a ningún cierre activo, por lo que no requiere
+    bloquear una sesión. Se validan las reglas de negocio antes de persistir.
+
+    Raises:
+        DatosInvalidosError — si el tipo, moneda o monto no son válidos.
+    """
+    tipos_validos = {
+        TipoSalidaChoices.EGRESO,
+        TipoSalidaChoices.DEVOLUCION,
+        TipoSalidaChoices.ABONO,
+    }
+    if tipo not in tipos_validos:
+        raise DatosInvalidosError(f"Tipo de egreso inválido: '{tipo}'.")
+
+    if moneda not in {MONEDA_BS, MONEDA_USD}:
+        raise DatosInvalidosError(f"Moneda inválida: '{moneda}'.")
+
+    monto = _redondear(monto)
+    if monto <= 0:
+        raise DatosInvalidosError("El monto debe ser mayor a cero.")
+
+    motivo = (motivo or "").strip()
+    if not motivo:
+        raise DatosInvalidosError("El motivo del egreso es obligatorio.")
+
+    with transaction.atomic():
+        egreso = EgresoGeneral(
+            tipo=tipo,
+            motivo=motivo,
+            monto=monto,
+            moneda=moneda,
+            cedula=(cedula or "").strip(),
+            telefono=(telefono or "").strip(),
+            banco=(banco or "").strip(),
+            referencia=(referencia or "").strip(),
+            tasa_dia=tasa_dia,
+            usuario=usuario,
+        )
+        if imagen is not None:
+            egreso.imagen = imagen
+        egreso.save()
+
+    return egreso
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Servicio: Ajuste de supervisora sobre CierreCaja (sesión cerrada)
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+def aplicar_ajuste_cierre(
+    *,
+    cierre_id: int,
+    usuario: User,
+    motivo: str,
+    formset,
+) -> CierreCaja:
+    """Aplica un ajuste de supervisora a una sesión abierta o cerrada.
+
+    Pasos dentro de transaction.atomic():
+      1. select_for_update() sobre el CierreCaja.
+      2. Validación de estado: rechaza si el cierre está aprobado y el usuario no es admin/soporte.
+      3. Guarda el formset (agrega, edita o elimina CierreTransaccion).
+      4. Registra las NovedadCierre por transacciones eliminadas.
+      5. Recalcula total_bs y total_usd desde las transacciones vigentes.
+      6. Crea un AjusteSupervisora (append-only) por cada operación realizada.
+      7. Anota el ajuste en las observaciones del cierre.
+
+    Args:
+        cierre_id: PK del CierreCaja a ajustar.
+        usuario:   usuario que realiza el ajuste.
+        motivo:    texto obligatorio que describe el motivo del ajuste.
+        formset:   CierreTransaccionAjusteFormSet ya validado (.is_valid() == True).
+
+    Returns:
+        El CierreCaja actualizado.
+
+    Raises:
+        CierreAprobadoError       — cierre aprobado y el usuario no es admin/soporte.
+        DatosInvalidosError       — motivo vacío o formset inválido.
+        CierreCaja.DoesNotExist   — el cierre no existe.
+    """
+    motivo = (motivo or "").strip()
+    if not motivo:
+        raise DatosInvalidosError("El motivo del ajuste es obligatorio.")
+
+    if not formset.is_valid():
+        raise DatosInvalidosError("El formulario de ajuste contiene errores.")
+
+    with transaction.atomic():
+        # 1. Lock y recarga del cierre.
+        cierre = (
+            CierreCaja.objects.select_for_update()
+            .select_related("caja__departamento")
+            .get(pk=cierre_id)
+        )
+
+        # 2. Validación de estado (dentro del lock).
+        _validar_cierre_ajustable(cierre, usuario)
+
+        # 3. Identificar eliminadas antes de que el formset las borre.
+        eliminadas = [
+            form.instance
+            for form in formset.deleted_forms
+            if form.instance and form.instance.pk
+        ]
+
+        # 4. Guardar el formset (escribe en CierreTransaccion).
+        formset.save()
+        nuevas = list(formset.new_objects)
+        for transaccion in nuevas:
+            transaccion.creado_por = usuario
+        if nuevas:
+            CierreTransaccion.objects.bulk_update(nuevas, ["creado_por"])
+
+        # 5. Registrar novedades de las transacciones eliminadas.
+        _registrar_novedades(cierre, usuario, eliminadas)
+
+        # 6. Recalcular totales desde las transacciones vigentes.
+        _recalcular_totales(cierre)
+
+        # 7. Crear registros de auditoría append-only.
+        _crear_registros_auditoria(cierre, usuario, motivo, formset, eliminadas)
+
+        # 8. Anotar en observaciones (compatibilidad con la vista de detalle).
+        _anotar_observaciones(cierre, usuario, motivo, formset)
+
+        # 9. Nueva revisión para que el polling detecte el ajuste.
+        cierre.revision = (cierre.revision or 0) + 1
+        cierre.save(update_fields=["revision"])
+
+    return cierre
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Servicio: marcar cuadre SI/NO
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+def marcar_cuadre(
+    *,
+    cierre_id: int,
+    valor: str,
+    usuario: User,
+    motivo: str = "",
+) -> CierreCaja:
+    """Marca el cuadre de un cierre como SI, NO o vacío, con auditoría.
+
+    Solo admin/soporte pueden marcar 'SI'. Supervisores pueden marcar 'NO' o ''.
+    La operación se bloquea con select_for_update() dentro de atomic().
+
+    Raises:
+        OperacionNoPermitidaError — el usuario no tiene permiso para el valor solicitado.
+        DatosInvalidosError       — valor no es SI, NO ni ''.
+    """
+    valor = (valor or "").strip().upper()
+    if valor not in {"SI", "NO", ""}:
+        raise DatosInvalidosError(f"Valor de cuadre inválido: '{valor}'.")
+
+    if valor == "SI" and not _es_admin_o_soporte(usuario):
+        raise OperacionNoPermitidaError(
+            "Solo admin o soporte pueden aprobar el cuadre como 'Sí'."
+        )
+
+    with transaction.atomic():
+        cierre = CierreCaja.objects.select_for_update().get(pk=cierre_id)
+        valor_anterior = cierre.cuadre_si_no
+        cierre.cuadre_si_no = valor
+        cierre.revision = (cierre.revision or 0) + 1
+        cierre.save(update_fields=["cuadre_si_no", "revision"])
+
+        # Auditoría del cambio de cuadre.
+        motivo_txt = (motivo or "").strip() or "Sin motivo indicado"
+        AjusteSupervisora.objects.create(
+            cierre=cierre,
+            usuario=usuario,
+            tipo=TipoAjusteChoices.CUADRE,
+            motivo=motivo_txt,
+            detalle=(
+                f"Cuadre cambiado de '{valor_anterior or 'Sin definir'}' "
+                f"a '{valor or 'Sin definir'}'"
+            ),
+        )
+
+    return cierre
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Helpers privados del servicio de ajuste
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+def _registrar_novedades(cierre: CierreCaja, usuario: User, eliminadas: list) -> None:
+    """Guarda NovedadCierre por cada transacción eliminada con monto o referencia."""
+    nuevas = []
+    for t in eliminadas:
+        monto = t.monto or Decimal("0.00")
+        ref = (t.ref or "").strip()
+        if monto <= 0 and not ref:
+            continue
+        nuevas.append(
+            NovedadCierre(
+                cierre=cierre,
+                metodo_pago=t.metodo_pago,
+                banco=t.banco,
+                monto=monto,
+                ref=t.ref,
+                notas=t.notas,
+                usuario=usuario,
+            )
+        )
+    if nuevas:
+        NovedadCierre.objects.bulk_create(nuevas, batch_size=500)
+
+
+def _recalcular_totales(cierre: CierreCaja) -> None:
+    """Recalcula total_bs y total_usd a partir de las transacciones vigentes.
+
+    Debe llamarse dentro del mismo transaction.atomic() del ajuste para que
+    el cierre bloqueado no pueda cambiar entre la lectura y la escritura.
+    """
+    total_bs = Decimal("0.00")
+    total_usd = Decimal("0.00")
+    for t in CierreTransaccion.objects.filter(cierre=cierre).only("metodo_pago", "monto"):
+        monto = t.monto or Decimal("0.00")
+        if MONEDA_POR_METODO.get(t.metodo_pago) == MONEDA_USD:
+            total_usd += monto
+        else:
+            total_bs += monto
+    cierre.total_bs = total_bs + (cierre.fondo_caja_bs or Decimal("0.00"))
+    cierre.total_usd = total_usd
+    cierre.save(update_fields=["total_bs", "total_usd"])
+
+
+def _crear_registros_auditoria(
+    cierre: CierreCaja,
+    usuario: User,
+    motivo: str,
+    formset,
+    eliminadas: list,
+) -> None:
+    """Crea un AjusteSupervisora (append-only) por cada operación del ajuste."""
+    registros = []
+
+    for obj in formset.new_objects:
+        registros.append(
+            AjusteSupervisora(
+                cierre=cierre,
+                usuario=usuario,
+                tipo=TipoAjusteChoices.AGREGAR,
+                motivo=motivo,
+                detalle=(
+                    f"Método: {obj.metodo_pago} | Banco: {obj.banco} | "
+                    f"Monto: {obj.monto} | Ref: {obj.ref}"
+                ),
+            )
+        )
+
+    for form in formset.initial_forms:
+        if form in formset.deleted_forms:
+            continue
+        campos_cambiados = []
+        for nombre in ("metodo_pago", "banco", "monto", "ref", "notas", "confirmado_banco"):
+            if nombre not in form.fields:
+                continue
+            if str(form.initial.get(nombre) or "").strip() != str(
+                form.cleaned_data.get(nombre) or ""
+            ).strip():
+                campos_cambiados.append(nombre)
+        if campos_cambiados:
+            registros.append(
+                AjusteSupervisora(
+                    cierre=cierre,
+                    usuario=usuario,
+                    tipo=TipoAjusteChoices.EDITAR,
+                    motivo=motivo,
+                    detalle=(
+                        f"Transacción #{form.instance.pk} | "
+                        f"Campos modificados: {', '.join(campos_cambiados)}"
+                    ),
+                )
+            )
+
+    for obj in eliminadas:
+        registros.append(
+            AjusteSupervisora(
+                cierre=cierre,
+                usuario=usuario,
+                tipo=TipoAjusteChoices.ELIMINAR,
+                motivo=motivo,
+                detalle=(
+                    f"Método: {obj.metodo_pago} | Banco: {obj.banco} | "
+                    f"Monto: {obj.monto} | Ref: {obj.ref}"
+                ),
+            )
+        )
+
+    if registros:
+        AjusteSupervisora.objects.bulk_create(registros)
+
+
+def _anotar_observaciones(
+    cierre: CierreCaja,
+    usuario: User,
+    motivo: str,
+    formset,
+) -> None:
+    """Añade una nota de texto a las observaciones del cierre (compatibilidad)."""
+    agregadas = len(formset.new_objects)
+    quitadas = len(formset.deleted_objects)
+    editadas = sum(
+        1
+        for form in formset.initial_forms
+        if form not in formset.deleted_forms
+        and any(
+            nombre in form.fields
+            and str(form.initial.get(nombre) or "").strip()
+            != str(form.cleaned_data.get(nombre) or "").strip()
+            for nombre in ("metodo_pago", "banco", "monto", "ref", "notas", "confirmado_banco")
+        )
+    )
+
+    if not (agregadas or editadas or quitadas):
+        return
+
+    ahora = timezone.localtime(timezone.now()).strftime("%d/%m/%Y %H:%M")
+    usuario_nombre = usuario.get_full_name() or usuario.get_username()
+    partes = []
+    if agregadas:
+        partes.append(f"{agregadas} agregada(s)")
+    if editadas:
+        partes.append(f"{editadas} editada(s)")
+    if quitadas:
+        partes.append(f"{quitadas} quitada(s)")
+
+    nota = (
+        f"[AJUSTE {ahora}] {usuario_nombre}: "
+        + ", ".join(partes)
+        + f" — Motivo: {motivo}."
+    )
+    observaciones = (cierre.observaciones or "").strip()
+    cierre.observaciones = f"{observaciones}\n{nota}" if observaciones else nota
+    cierre.save(update_fields=["observaciones"])

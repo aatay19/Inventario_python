@@ -1005,3 +1005,22 @@ class ReporteFiltroForm(forms.Form):
         self.fields["caja"].queryset = Caja.objects.filter(activo=True).select_related(
             "departamento"
         ).order_by("departamento__orden", "departamento__nombre", "numero")
+
+
+
+class AjusteMotivoForm(forms.Form):
+    """Formulario de motivo obligatorio para cualquier ajuste de supervisora."""
+
+    motivo = forms.CharField(
+        label="Motivo del ajuste",
+        max_length=500,
+        required=True,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "placeholder": "Describe brevemente el motivo del ajuste (obligatorio)",
+                "autofocus": True,
+            }
+        ),
+        error_messages={"required": "El motivo del ajuste es obligatorio."},
+    )

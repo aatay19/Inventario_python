@@ -628,7 +628,7 @@
 
         function renderizar(datos) {
             const cerradas = datos.cerradas || {};
-            const borradores = datos.borradores || {};
+            const abiertas = datos.abiertas || datos.borradores || {};
 
             let html =
                 '<div class="row g-3 mb-3">' +
@@ -641,9 +641,9 @@
                     '</div>' +
                     '<div class="col-6 col-md-4">' +
                         '<div class="border border-info rounded-3 p-3 h-100 bg-info-subtle">' +
-                            '<div class="stat-label mb-1">Cajas con borrador activo</div>' +
-                            '<div class="stat-valor">' + (borradores.cantidad || 0) + '</div>' +
-                            '<div class="small text-muted">Bs ' + fmt(borradores.bs) + ' · USD ' + fmt(borradores.usd) + '</div>' +
+                            '<div class="stat-label mb-1">Cajas con sesión en curso</div>' +
+                            '<div class="stat-valor">' + (abiertas.cantidad || 0) + '</div>' +
+                            '<div class="small text-muted">Bs ' + fmt(abiertas.bs) + ' · USD ' + fmt(abiertas.usd) + '</div>' +
                         '</div>' +
                     '</div>' +
                     '<div class="col-12 col-md-4">' +
@@ -651,7 +651,7 @@
                             '<div class="stat-label mb-1">Dinero total (Bs)</div>' +
                             '<div class="stat-valor fs-3 fw-bold monto">Bs ' + fmt(datos.total_equiv) + '</div>' +
                             '<div class="small text-muted">Cerradas Bs ' + fmt(cerradas.equiv) +
-                                ' + borradores Bs ' + fmt(borradores.equiv) + '</div>' +
+                                ' + en curso Bs ' + fmt(abiertas.equiv) + '</div>' +
                         '</div>' +
                     '</div>' +
                 '</div>';
@@ -673,7 +673,7 @@
                         '<td>' + esc(fila.turno) + '</td>' +
                         '<td>' + (cerrada
                             ? '<span class="badge bg-success-subtle text-success-emphasis">Cerrada</span>'
-                            : '<span class="badge bg-info-subtle text-info-emphasis">Borrador activo</span>') +
+                            : '<span class="badge bg-info-subtle text-info-emphasis">En curso</span>') +
                         '</td>' +
                         '<td class="text-end monto">' + fmt(fila.bs) + '</td>' +
                         '<td class="text-end monto">' + fmt(fila.usd) + '</td>' +
@@ -683,7 +683,7 @@
                 html += '</tbody></table></div>';
             } else {
                 html += '<p class="text-muted text-center py-4 mb-0">' +
-                    'No hay cajas cerradas ni borradores activos hoy.</p>';
+                    'No hay cajas cerradas ni sesiones en curso hoy.</p>';
             }
 
             html += '<p class="small text-muted mt-3 mb-0">' +

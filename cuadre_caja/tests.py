@@ -19,12 +19,12 @@ from .forms import (
     ImagenCierreFormSet,
 )
 from .models import (
-    BorradorCierre,
     Caja,
     CierreCaja,
     CierreTransaccion,
     Departamento,
     EgresoCierre,
+    EstadoSesionChoices,
     MONEDA_BS,
     NovedadCierre,
 )
@@ -37,7 +37,7 @@ from .views import (
     _normalizar_novedades,
     _normalizar_transacciones_post,
     _novedades_desde_post,
-    _reconstruir_borrador_desde_post,
+    _guardar_sesion_desde_post,
 )
 
 
@@ -431,7 +431,7 @@ class ErroresDetalladosTests(SimpleTestCase):
         self.assertNotIn("<b>" + "x" * 10, html)
 
     def test_indica_si_el_borrador_se_actualizo(self):
-        self.assertIn("el borrador se actualizó", self._html(True))
+        self.assertIn("la sesión se actualizó", self._html(True))
         self.assertIn("no recargues la página", self._html(False))
 
     def test_fila_sin_metodo_se_identifica(self):
@@ -495,7 +495,7 @@ class ErrorSistemaTests(SimpleTestCase):
 
     def test_sin_turno_no_toca_la_base_de_datos(self):
         self.assertIsNone(
-            _reconstruir_borrador_desde_post(None, None, "", None, QueryDict())
+            _guardar_sesion_desde_post(None, None, "", None, QueryDict())
         )
 
 
@@ -648,6 +648,7 @@ class NovedadesGuardadoTests(TestCase):
             ref="REF9",
         )
         datos = {
+            "motivo": "Corrección de prueba",
             "transacciones-TOTAL_FORMS": "1",
             "transacciones-INITIAL_FORMS": "1",
             "transacciones-MIN_NUM_FORMS": "0",
@@ -791,17 +792,19 @@ class MovimientosCajaTests(TestCase):
             ],
         }
         respuesta = self.client.post(
-            reverse("cuadre_caja:borrador_guardar", args=[caja.id, "AM"]),
+            reverse("cuadre_caja:sesion_guardar", args=[caja.id, "AM"]),
             data=json.dumps(payload),
             content_type="application/json",
         )
         self.assertEqual(respuesta.status_code, 200)
 
-        borrador = BorradorCierre.objects.get(
+        sesion = CierreCaja.objects.get(
             caja=caja, fecha=timezone.localdate(), turno="AM"
         )
-        self.assertEqual(borrador.movimientos[0]["monto"], "25.00")
-        self.assertEqual(borrador.movimientos[0]["referencia"], "12345")
+        self.assertEqual(sesion.estado, EstadoSesionChoices.ABIERTA)
+        egreso = sesion.egresos.get()
+        self.assertEqual(egreso.monto, Decimal("25.00"))
+        self.assertEqual(egreso.referencia, "12345")
 
         recarga = self.client.get(
             reverse("cuadre_caja:cerrar_caja_turno", args=[caja.id, "AM"])
@@ -1197,3 +1200,265 @@ class TotalesPorRolTests(TestCase):
         self.assertContains(respuesta, '<th class="text-end">Total Bs</th>')
         self.assertContains(respuesta, 'data-campo="bs"')
         self.assertEqual(respuesta.context["cajas"][0]["total_bs"], Decimal("123.45"))
+
+
+class ServicioCajaValidacionEstadoTests(TestCase):
+    """Valida que la capa de servicio verifique el estado dentro de atomic() + select_for_update()."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+        from libreria.models import PerfilUsuario
+        from .models import Departamento
+
+        self.departamento = Departamento.objects.create(
+            nombre="Servicio Dept", slug="servicio-dept", orden=99
+        )
+        self.caja = Caja.objects.create(
+            departamento=self.departamento, nombre="Caja 1", numero=1
+        )
+        self.supervisor = User.objects.create_user(
+            username="sup_srv", password="x"
+        )
+        PerfilUsuario.objects.update_or_create(
+            user=self.supervisor, defaults={"rol": "supervisor_cuadre_caja"}
+        )
+        self.admin = User.objects.create_user(
+            username="adm_srv", password="x", is_superuser=True
+        )
+        PerfilUsuario.objects.update_or_create(
+            user=self.admin, defaults={"rol": "admin"}
+        )
+
+    def test_registrar_movimiento_sesion_rechaza_si_turno_ya_cerrado(self):
+        from .services import SesionCerradaError, registrar_movimiento_sesion
+
+        hoy = timezone.localdate()
+        CierreCaja.objects.create(
+            caja=self.caja,
+            fecha=hoy,
+            turno="AM",
+            nombre_cajera="Ana",
+            estado=EstadoSesionChoices.CERRADA,
+            usuario=self.supervisor,
+        )
+
+        with self.assertRaises(SesionCerradaError):
+            registrar_movimiento_sesion(
+                caja=self.caja,
+                fecha=hoy,
+                turno="AM",
+                usuario=self.supervisor,
+                nombre_cajera="Ana",
+            )
+
+    def test_aplicar_ajuste_rechaza_cierre_aprobado_para_no_admin(self):
+        from .forms import CierreTransaccionAjusteFormSet
+        from .models import AjusteSupervisora
+        from .services import CierreAprobadoError, aplicar_ajuste_cierre
+
+        cierre = CierreCaja.objects.create(
+            caja=self.caja,
+            fecha=timezone.localdate(),
+            turno="PM",
+            nombre_cajera="Ana",
+            cuadre_si_no="SI",
+            usuario=self.admin,
+        )
+        t = CierreTransaccion.objects.create(
+            cierre=cierre,
+            metodo_pago="PAGO_MOVIL",
+            banco="Banesco",
+            monto=Decimal("50.00"),
+            ref="111",
+        )
+        formset = CierreTransaccionAjusteFormSet(
+            {
+                "transacciones-TOTAL_FORMS": "1",
+                "transacciones-INITIAL_FORMS": "1",
+                "transacciones-MIN_NUM_FORMS": "0",
+                "transacciones-MAX_NUM_FORMS": "5000",
+                "transacciones-0-id": str(t.id),
+                "transacciones-0-metodo_pago": "PAGO_MOVIL",
+                "transacciones-0-banco": "Banesco",
+                "transacciones-0-monto": "999.00",
+                "transacciones-0-ref": "111",
+                "transacciones-0-notas": "",
+            },
+            instance=cierre,
+            prefix="transacciones",
+            form_kwargs={"puede_confirmar": False},
+        )
+        self.assertTrue(formset.is_valid())
+
+        with self.assertRaises(CierreAprobadoError):
+            aplicar_ajuste_cierre(
+                cierre_id=cierre.id,
+                usuario=self.supervisor,
+                motivo="Intento no autorizado",
+                formset=formset,
+            )
+
+        t.refresh_from_db()
+        self.assertEqual(t.monto, Decimal("50.00"))
+        self.assertFalse(AjusteSupervisora.objects.filter(cierre=cierre).exists())
+
+    def test_marcar_cuadre_si_solo_admin_y_crea_auditoria(self):
+        from .models import AjusteSupervisora, TipoAjusteChoices
+        from .services import OperacionNoPermitidaError, marcar_cuadre
+
+        cierre = CierreCaja.objects.create(
+            caja=self.caja,
+            fecha=timezone.localdate(),
+            turno="AM",
+            nombre_cajera="Ana",
+            usuario=self.supervisor,
+        )
+
+        with self.assertRaises(OperacionNoPermitidaError):
+            marcar_cuadre(
+                cierre_id=cierre.id,
+                valor="SI",
+                usuario=self.supervisor,
+            )
+
+        marcar_cuadre(
+            cierre_id=cierre.id,
+            valor="SI",
+            usuario=self.admin,
+            motivo="Cuadre verificado",
+        )
+        cierre.refresh_from_db()
+        self.assertEqual(cierre.cuadre_si_no, "SI")
+        ajuste = AjusteSupervisora.objects.get(cierre=cierre)
+        self.assertEqual(ajuste.tipo, TipoAjusteChoices.CUADRE)
+        self.assertEqual(ajuste.usuario, self.admin)
+
+    def test_cerrar_sesion_caja_atomico_guarda_snapshot_y_marca_cerrada(self):
+        from .forms import (
+            CierreCajaForm,
+            CierreTransaccionFormSet,
+            EgresoCierreFormSet,
+            ImagenCierreFormSet,
+        )
+        from .services import SesionCerradaError, abrir_o_obtener_sesion, cerrar_sesion_caja
+
+        hoy = timezone.localdate()
+        sesion = abrir_o_obtener_sesion(
+            caja=self.caja,
+            fecha=hoy,
+            turno="AM",
+            usuario=self.supervisor,
+            nombre_cajera="Ana",
+        )
+        self.assertEqual(sesion.estado, EstadoSesionChoices.ABIERTA)
+
+        datos = {
+            "turno": "AM",
+            "nombre_cajera": "Ana",
+            "tasa": "50.00",
+            "fondo_caja_bs": "100.00",
+            "observaciones": "",
+            "egresos-TOTAL_FORMS": "0",
+            "egresos-INITIAL_FORMS": "0",
+            "egresos-MIN_NUM_FORMS": "0",
+            "egresos-MAX_NUM_FORMS": "1000",
+            "imagenes-TOTAL_FORMS": "0",
+            "imagenes-INITIAL_FORMS": "0",
+            "imagenes-MIN_NUM_FORMS": "0",
+            "imagenes-MAX_NUM_FORMS": "5",
+            "transacciones-TOTAL_FORMS": "2",
+            "transacciones-INITIAL_FORMS": "0",
+            "transacciones-MIN_NUM_FORMS": "0",
+            "transacciones-MAX_NUM_FORMS": "5000",
+            "transacciones-0-metodo_pago": "PAGO_MOVIL",
+            "transacciones-0-banco": "Banesco",
+            "transacciones-0-monto": "250.00",
+            "transacciones-0-ref": "1234",
+            "transacciones-0-notas": "",
+            "transacciones-1-metodo_pago": "ZELLE",
+            "transacciones-1-banco": "Banesco",
+            "transacciones-1-monto": "20.00",
+            "transacciones-1-ref": "5678",
+            "transacciones-1-notas": "",
+        }
+        cierre_form = CierreCajaForm(datos, caja=self.caja, turno="AM", instance=sesion)
+        egresos_fs = EgresoCierreFormSet(datos, prefix="egresos", instance=sesion)
+        trans_fs = CierreTransaccionFormSet(
+            datos, prefix="transacciones", instance=sesion
+        )
+        img_fs = ImagenCierreFormSet(datos, prefix="imagenes", instance=sesion)
+
+        cierre = cerrar_sesion_caja(
+            cierre_id=sesion.id,
+            usuario=self.supervisor,
+            cierre_form=cierre_form,
+            egresos_formset=egresos_fs,
+            transacciones_formset=trans_fs,
+            imagenes_formset=img_fs,
+        )
+
+        self.assertEqual(cierre.estado, EstadoSesionChoices.CERRADA)
+        self.assertIsNotNone(cierre.cerrado_en)
+        self.assertEqual(cierre.cerrado_por, self.supervisor)
+        self.assertEqual(cierre.total_bs, Decimal("350.00"))
+        self.assertEqual(cierre.total_usd, Decimal("20.00"))
+
+        # Segundo intento sobre el mismo turno cerrado debe lanzar SesionCerradaError
+        cierre_form_2 = CierreCajaForm(datos, caja=self.caja, turno="AM", instance=sesion)
+        cierre_form_2.is_valid = lambda: True
+        cierre_form_2.cleaned_data = {"turno": "AM", "nombre_cajera": "Ana", "tasa": Decimal("50.00"), "fondo_caja_bs": Decimal("100.00"), "observaciones": ""}
+        egresos_fs_2 = EgresoCierreFormSet(datos, prefix="egresos", instance=sesion)
+        trans_fs_2 = CierreTransaccionFormSet(datos, prefix="transacciones", instance=sesion)
+        img_fs_2 = ImagenCierreFormSet(datos, prefix="imagenes", instance=sesion)
+
+        with self.assertRaises(SesionCerradaError):
+            cerrar_sesion_caja(
+                cierre_id=sesion.id,
+                usuario=self.supervisor,
+                cierre_form=cierre_form_2,
+                egresos_formset=egresos_fs_2,
+                transacciones_formset=trans_fs_2,
+                imagenes_formset=img_fs_2,
+            )
+
+    def test_sesion_estado_y_guardar_reflejan_sesion_cerrada_y_ajuste(self):
+        import json
+        from .models import AjusteSupervisora, TipoAjusteChoices
+
+        hoy = timezone.localdate()
+        cierre = CierreCaja.objects.create(
+            caja=self.caja,
+            fecha=hoy,
+            turno="PM",
+            nombre_cajera="Ana",
+            estado=EstadoSesionChoices.CERRADA,
+            cuadre_si_no="SI",
+            usuario=self.admin,
+        )
+        AjusteSupervisora.objects.create(
+            cierre=cierre,
+            usuario=self.admin,
+            tipo=TipoAjusteChoices.EDITAR,
+            motivo="Ajuste de referencia",
+            detalle="Ref actualizada",
+        )
+
+        self.client.force_login(self.admin)
+        resp_estado = self.client.get(
+            reverse("cuadre_caja:sesion_estado", args=[self.caja.id, "PM"])
+        )
+        self.assertEqual(resp_estado.status_code, 200)
+        data = resp_estado.json()
+        self.assertTrue(data["cerrado"])
+        self.assertEqual(data["cuadre_si_no"], "SI")
+        self.assertEqual(data["ultimo_ajuste"]["motivo"], "Ajuste de referencia")
+
+        resp_guardar = self.client.post(
+            reverse("cuadre_caja:sesion_guardar", args=[self.caja.id, "PM"]),
+            data=json.dumps({"nombre_cajera": "Ana", "transacciones": []}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp_guardar.status_code, 409)
+        data_guardar = resp_guardar.json()
+        self.assertTrue(data_guardar["cerrado"])
+        self.assertEqual(data_guardar["codigo"], "SESION_CERRADA")

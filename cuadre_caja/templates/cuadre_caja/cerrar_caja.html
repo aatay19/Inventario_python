@@ -108,7 +108,7 @@
         line-height: 1.4;
     }
 
-    /* Aviso flotante de cambios hechos por otro usuario en el borrador */
+    /* Aviso flotante de cambios hechos por otro usuario en la sesión */
     #alerta-cambios-remotos.alerta-remota-visible {
         animation: alertaRemotaEntrada .35s ease;
     }
@@ -150,8 +150,8 @@
     </div>
     {% if turno_fijo %}
     <span id="estado-borrador" class="badge bg-secondary-subtle text-secondary-emphasis"
-        title="El borrador se conserva 45 minutos si cierras la pestaña.">
-        <i class="bi bi-cloud-check me-1"></i> Borrador compartido
+        title="La sesión permanece abierta hasta que se registre el cierre.">
+        <i class="bi bi-cloud-check me-1"></i> Sesión en curso
     </span>
     {% endif %}
 </div>
@@ -160,10 +160,9 @@
 <div class="alert alert-info d-flex align-items-start gap-2 py-2 px-3 mb-3" role="alert">
     <i class="bi bi-info-circle mt-1"></i>
     <div class="small mb-0">
-        Los cambios se guardan automáticamente como <strong>borrador</strong>. Si cierras la pestaña,
-        el navegador te pedirá confirmación y el borrador se conservará <strong>45 minutos</strong>;
-        pasado ese tiempo se elimina. Si otro usuario modifica una transacción, el formulario
-        se actualizará solo y verás un aviso.
+        Los cambios se guardan automáticamente en la <strong>sesión abierta</strong>. Si cierras la
+        pestaña, el navegador te pedirá confirmación y podrás retomarla después. Si otro usuario
+        modifica una transacción, el formulario se actualizará solo y verás un aviso.
     </div>
 </div>
 {% endif %}
@@ -177,10 +176,15 @@
     </div>
 </div>
 
+<div id="alerta-sesion-cerrada" class="alert alert-danger d-none align-items-start gap-2 py-2 px-3 mb-3 no-print" role="alert">
+    <i class="bi bi-lock-fill mt-1"></i>
+    <div class="small mb-0 flex-grow-1" id="texto-sesion-cerrada"></div>
+</div>
+
 <form method="post" id="form-cierre" enctype="multipart/form-data" novalidate
-    data-borrador-url="{% if turno_fijo %}{% url 'cuadre_caja:borrador_guardar' caja.id turno_fijo %}{% endif %}"
-    data-borrador-estado-url="{% if turno_fijo %}{% url 'cuadre_caja:borrador_estado' caja.id turno_fijo %}{% endif %}"
-    data-borrador-revision="{{ borrador_revision|default:0 }}"
+    data-borrador-url="{% if turno_fijo %}{% url 'cuadre_caja:sesion_guardar' caja.id turno_fijo %}{% endif %}"
+    data-borrador-estado-url="{% if turno_fijo %}{% url 'cuadre_caja:sesion_estado' caja.id turno_fijo %}{% endif %}"
+    data-borrador-revision="{{ sesion_revision|default:0 }}"
     data-usuario-id="{{ request.user.id }}">
     {% csrf_token %}
 
@@ -860,7 +864,7 @@
                     <div class="text-danger small mt-1">{{ error }}</div>
                     {% endfor %}
 
-                    <button type="submit" class="btn btn-success w-100 mt-3">
+                    <button type="submit" id="btn-guardar-cierre" class="btn btn-success w-100 mt-3">
                         <i class="bi bi-check2-circle me-1"></i> Guardar cierre
                     </button>
                     <a href="{% url 'cuadre_caja:departamento_detalle' caja.departamento.slug %}"
@@ -1123,7 +1127,7 @@
                 fondoCajaInput.value = numero(fondoCajaInput.value).toFixed(2);
             }
         }
-        // Mostrar siempre dos decimales al cargar (incluye borradores restaurados).
+        // Mostrar siempre dos decimales al cargar (incluye sesiones restauradas).
         if (String(tasaInput.value || '').trim()) {
             tasaInput.value = numero(tasaInput.value).toFixed(2);
         }
@@ -1292,12 +1296,15 @@
 
         renderNovedades();
 
-        // Borrador compartido: guarda el avance del cuadre sin registrarlo,
+        // Sesión compartida: guarda el avance del cuadre sin cerrarlo,
         // para que el resumen del departamento se actualice en tiempo real.
         const borradorUrl = form.dataset.borradorUrl || '';
         const borradorEstadoUrl = form.dataset.borradorEstadoUrl || '';
         const miUsuarioId = form.dataset.usuarioId || '';
         const estadoBorrador = document.getElementById('estado-borrador');
+        const alertaSesionCerrada = document.getElementById('alerta-sesion-cerrada');
+        const textoSesionCerrada = document.getElementById('texto-sesion-cerrada');
+        const btnGuardarCierre = document.getElementById('btn-guardar-cierre');
         const nombreCajeraInput = document.getElementById('id_nombre_cajera');
         const observacionesInput = document.getElementById('id_observaciones');
         const csrfInput = form.querySelector('[name="csrfmiddlewaretoken"]');
@@ -1305,6 +1312,7 @@
         let guardandoBorrador = false;
         let borradorPendiente = false;
         let borradorDesactivado = false;
+        let sesionCerrada = false;
         let revisionActual = parseInt(form.dataset.borradorRevision || '0', 10) || 0;
         let ultimoGuardado = [];
         // Firma del último estado confirmado por el servidor. Sirve para saber
@@ -1318,6 +1326,48 @@
             if (!estadoBorrador) return;
             estadoBorrador.className = 'badge ' + clases;
             estadoBorrador.textContent = texto;
+        }
+
+        function escaparHtml(texto) {
+            const div = document.createElement('div');
+            div.textContent = texto == null ? '' : String(texto);
+            return div.innerHTML;
+        }
+
+        function manejarSesionCerrada(datos) {
+            sesionCerrada = true;
+            borradorDesactivado = true;
+            borradorPendiente = false;
+            clearTimeout(temporizadorBorrador);
+            temporizadorBorrador = null;
+
+            marcarEstadoBorrador('Sesión cerrada', 'bg-danger-subtle text-danger-emphasis');
+
+            if (btnGuardarCierre) {
+                btnGuardarCierre.disabled = true;
+                btnGuardarCierre.classList.remove('btn-success');
+                btnGuardarCierre.classList.add('btn-secondary');
+                btnGuardarCierre.innerHTML = '<i class="bi bi-lock-fill me-1"></i> Sesión cerrada (solo lectura)';
+            }
+
+            if (alertaSesionCerrada && textoSesionCerrada) {
+                let msg = '<strong>Esta sesión de caja ya fue cerrada.</strong> No se pueden registrar nuevos cobros ni guardar otro cierre; tus datos en pantalla se conservan para consulta.';
+                if (datos && datos.error) {
+                    msg = '<strong>' + escaparHtml(datos.error) + '</strong> Tus datos en pantalla se conservan sin cambios para consulta.';
+                }
+                if (datos && datos.cuadre_si_no === 'SI') {
+                    msg += ' <span class="badge bg-success ms-1">Cuadre aprobado (Sí)</span>';
+                } else if (datos && datos.cuadre_si_no === 'NO') {
+                    msg += ' <span class="badge bg-warning text-dark ms-1">Cuadre rechazado (No)</span>';
+                }
+                if (datos && datos.ultimo_ajuste) {
+                    const aj = datos.ultimo_ajuste;
+                    msg += '<div class="mt-1"><strong>Último ajuste de supervisora (' + escaparHtml(aj.creado_en) + '):</strong> ' + escaparHtml(aj.usuario) + ' — ' + escaparHtml(aj.tipo) + ' (' + escaparHtml(aj.motivo) + ').</div>';
+                }
+                textoSesionCerrada.innerHTML = msg;
+                alertaSesionCerrada.classList.remove('d-none');
+                alertaSesionCerrada.classList.add('d-flex');
+            }
         }
 
         function datosBorrador() {
@@ -1336,7 +1386,7 @@
                 const notas = inputNotas ? inputNotas.value : '';
 
                 // Se conserva toda fila con datos, aunque falte el monto: el
-                // borrador es la única copia de seguridad si se recarga la página.
+                // La sesión es la copia de seguridad si se recarga la página.
                 if (
                     !monto &&
                     !String(banco).trim() &&
@@ -1429,7 +1479,7 @@
             if (!borradorUrl || borradorDesactivado) return;
 
             const datos = datosBorrador();
-            // No crear borradores completamente vacíos, pero sí actualizar uno
+            // No crear sesiones completamente vacías, pero sí actualizar una
             // existente cuando se quedó sin filas (por ejemplo, si otro usuario
             // eliminó la última transacción).
             if (
@@ -1450,7 +1500,7 @@
             }
 
             guardandoBorrador = true;
-            marcarEstadoBorrador('Guardando borrador…', 'bg-info-subtle text-info-emphasis');
+            marcarEstadoBorrador('Guardando sesión…', 'bg-info-subtle text-info-emphasis');
 
             const payload = Object.assign({}, datos, { revision: revisionActual });
 
@@ -1469,12 +1519,17 @@
                             return { conflicto: true, cuerpo: cuerpo };
                         });
                     }
-                    if (!respuesta.ok) throw new Error('No se pudo guardar el borrador');
+                    if (!respuesta.ok) throw new Error('No se pudo guardar la sesión');
                     return respuesta.json();
                 })
                 .then(function (resultado) {
                     if (resultado && resultado.conflicto) {
-                        const actual = resultado.cuerpo && resultado.cuerpo.borrador;
+                        const cuerpo = resultado.cuerpo || {};
+                        if (cuerpo.cerrado || cuerpo.codigo === 'SESION_CERRADA') {
+                            manejarSesionCerrada(cuerpo);
+                            return;
+                        }
+                        const actual = cuerpo.borrador;
                         if (!actual) {
                             borradorPendiente = false;
                             return;
@@ -1496,7 +1551,7 @@
                             borradorPendiente = false;
                             avisarCambioRemotoPendiente(
                                 autorCambio(actual) + ' ' + (actual.usuario || 'otro usuario') +
-                                ' actualizó el borrador. Tus transacciones se conservan; ' +
+                                ' actualizó la sesión. Tus transacciones se conservan; ' +
                                 'revisa los totales antes de guardar el cierre.'
                             );
                             return;
@@ -1518,10 +1573,10 @@
                         hour: '2-digit',
                         minute: '2-digit'
                     });
-                    marcarEstadoBorrador('Borrador guardado ' + hora, 'bg-success-subtle text-success-emphasis');
+                    marcarEstadoBorrador('Sesión guardada ' + hora, 'bg-success-subtle text-success-emphasis');
                 })
                 .catch(function () {
-                    marcarEstadoBorrador('Sin guardar borrador', 'bg-warning-subtle text-warning-emphasis');
+                    marcarEstadoBorrador('Sin guardar sesión', 'bg-warning-subtle text-warning-emphasis');
                 })
                 .finally(function () {
                     guardandoBorrador = false;
@@ -1563,7 +1618,7 @@
             return false;
         }
 
-        // ── Sincronización con otros usuarios que editan el mismo borrador ──
+        // ── Sincronización con otros usuarios de la misma sesión ──
         const alertaRemota = document.getElementById('alerta-cambios-remotos');
         const textoAlertaRemota = document.getElementById('texto-cambio-remoto');
         const cerrarAlertaRemota = document.getElementById('cerrar-alerta-remota');
@@ -1830,7 +1885,7 @@
             if (localesPerdidas > 0) {
                 avisarCambioRemotoPendiente(
                     autorCambio(borrador) + ' ' + (borrador.usuario || 'otro usuario') +
-                    ' cambió el borrador y ' + localesPerdidas + ' ' +
+                    ' cambió la sesión y ' + localesPerdidas + ' ' +
                     plural(localesPerdidas, 'transacción tuya ya no está allí', 'transacciones tuyas ya no están allí') +
                     '. No se borró ninguna de este formulario; revisa los totales antes de guardar el cierre.'
                 );
@@ -1857,11 +1912,11 @@
         }
 
         function consultarEstadoBorrador() {
-            if (!borradorEstadoUrl || borradorDesactivado || document.hidden || consultandoEstado) {
+            if (!borradorEstadoUrl || document.hidden || consultandoEstado) {
                 return;
             }
-            // No pisar lo que se está escribiendo o guardando en este momento.
-            if (guardandoBorrador || borradorPendiente || temporizadorBorrador) {
+            // Si aún no está cerrada la sesión, no pisar lo que se está escribiendo o guardando.
+            if (!sesionCerrada && (borradorDesactivado || guardandoBorrador || borradorPendiente || temporizadorBorrador)) {
                 return;
             }
 
@@ -1870,10 +1925,14 @@
                 headers: { 'X-Requested-With': 'XMLHttpRequest' }
             })
                 .then(function (respuesta) {
-                    if (!respuesta.ok) throw new Error('No se pudo consultar el borrador');
+                    if (!respuesta.ok) throw new Error('No se pudo consultar la sesión');
                     return respuesta.json();
                 })
                 .then(function (datos) {
+                    if (datos && datos.cerrado) {
+                        manejarSesionCerrada(datos);
+                        return;
+                    }
                     if (!datos || !datos.borrador) return;
                     const borrador = datos.borrador;
                     if (borrador.revision === revisionActual) return;
@@ -1888,7 +1947,7 @@
                         // se reemplaza el formulario para no perderlas.
                         avisarCambioRemotoPendiente(
                             autorCambio(borrador) + ' ' + (borrador.usuario || 'otro usuario') +
-                            ' actualizó el borrador. Tus transacciones se conservan; ' +
+                            ' actualizó la sesión. Tus transacciones se conservan; ' +
                             'revisa los totales antes de guardar el cierre.'
                         );
                         return;
@@ -1913,10 +1972,10 @@
         if (borradorUrl) {
             form.addEventListener('input', programarGuardadoBorrador);
             form.addEventListener('change', programarGuardadoBorrador);
-            // Las tarjetas de transacción son fijas; el guardado de borrador
+            // Las tarjetas de transacción son fijas; el guardado de la sesión
             // se activa con los listeners de input/change ya registrados arriba.
 
-            // Al cambiar de pestaña se guarda de inmediato el borrador,
+            // Al cambiar de pestaña se guarda de inmediato la sesión,
             // para que otra pestaña abierta en paralelo vea lo mismo.
             document.addEventListener('visibilitychange', function () {
                 if (!document.hidden || borradorDesactivado) return;
@@ -2315,7 +2374,7 @@
                     title: 'No se pudo preparar el envío',
                     html: '<div class="text-start">' +
                         (borradorUrl
-                            ? 'Tus datos siguen guardados en el borrador. '
+                            ? 'Tus datos siguen guardados en la sesión. '
                             : 'Tus datos siguen en el formulario. ') +
                         'Recarga la página y vuelve a intentarlo.</div>',
                     icon: 'error',

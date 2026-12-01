@@ -55,6 +55,13 @@ class TurnoChoices(models.TextChoices):
     PM = "PM", "PM"
 
 
+class EstadoSesionChoices(models.TextChoices):
+    """Ciclo de vida de una sesión de caja: abierta (en curso) o cerrada."""
+
+    ABIERTA = "ABIERTA", "Abierta"
+    CERRADA = "CERRADA", "Cerrada"
+
+
 class MetodoPagoChoices(models.TextChoices):
     EFECTIVO_BS = "EFECTIVO_BS", "Efectivo Bs"
     EFECTIVO_USD = "EFECTIVO_USD", "Efectivo USD"
@@ -142,10 +149,38 @@ class CierreCaja(models.Model):
         default="",
         verbose_name="Cuadre",
     )
+    estado = models.CharField(
+        max_length=10,
+        choices=EstadoSesionChoices.choices,
+        default=EstadoSesionChoices.CERRADA,
+        verbose_name="Estado",
+    )
+    revision = models.PositiveIntegerField(default=0, verbose_name="Revisión")
+    cerrado_en = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Cerrado en",
+    )
+    cerrado_por = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="cierres_cerrados",
+        verbose_name="Cerrado por",
+    )
 
     @property
     def cuadre_aprobado(self):
         return self.cuadre_si_no == "SI"
+
+    @property
+    def esta_abierta(self):
+        return self.estado == EstadoSesionChoices.ABIERTA
+
+    @property
+    def esta_cerrada(self):
+        return self.estado == EstadoSesionChoices.CERRADA
 
     class Meta:
         ordering = ["-fecha", "-fecha_registro"]
@@ -349,6 +384,15 @@ class EgresoCierre(models.Model):
         null=True,
         verbose_name="Imagen",
     )
+    creado_por = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="egresos_cierre_creados",
+        verbose_name="Creado por",
+    )
+    creado_en = models.DateTimeField(auto_now_add=True, verbose_name="Creado en")
 
     class Meta:
         ordering = ["id"]
@@ -540,6 +584,16 @@ class CierreTransaccion(models.Model):
         default="",
         verbose_name="Confirmado por el banco",
     )
+    creado_por = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="transacciones_cierre_creadas",
+        verbose_name="Creado por",
+    )
+    creado_en = models.DateTimeField(auto_now_add=True, verbose_name="Creado en")
+
     class Meta:
         ordering = ["id"]
         verbose_name = "Transacción de cierre"
@@ -650,153 +704,74 @@ class ImagenCierre(models.Model):
         return self.titulo
 
 
-class BorradorCierre(models.Model):
-    """Cuadre en curso, compartido entre usuarios mientras no se guarda.
+class TipoAjusteChoices(models.TextChoices):
+    AGREGAR = "AGREGAR", "Transacción agregada"
+    EDITAR = "EDITAR", "Transacción editada"
+    ELIMINAR = "ELIMINAR", "Transacción eliminada"
+    CUADRE = "CUADRE", "Cuadre marcado (SI/NO)"
 
-    Permite que el resumen del departamento muestre las transacciones que se
-    están cargando, aunque el cierre todavía no se haya registrado.
+
+class AjusteSupervisora(models.Model):
+    """Registro append-only de cada ajuste realizado por una supervisora.
+
+    Nunca se edita ni elimina. Cada operación de ajuste crea una nueva fila.
     """
 
-    caja = models.ForeignKey(
-        Caja,
-        on_delete=models.CASCADE,
-        related_name="borradores",
-        verbose_name="Caja",
-    )
-    fecha = models.DateField(verbose_name="Fecha")
-    turno = models.CharField(
-        max_length=2,
-        choices=TurnoChoices.choices,
-        verbose_name="Turno",
+    cierre = models.ForeignKey(
+        CierreCaja,
+        on_delete=models.PROTECT,
+        related_name="ajustes",
+        verbose_name="Cierre",
     )
     usuario = models.ForeignKey(
         User,
         on_delete=models.SET_NULL,
         null=True,
-        blank=True,
-        related_name="borradores_cuadre",
-        verbose_name="Último usuario",
+        related_name="ajustes_supervisora",
+        verbose_name="Usuario que ajustó",
     )
-    nombre_cajera = models.CharField(
-        max_length=100, blank=True, default="", verbose_name="Nombre de la cajera"
+    tipo = models.CharField(
+        max_length=10,
+        choices=TipoAjusteChoices.choices,
+        verbose_name="Tipo de ajuste",
     )
-    tasa = models.DecimalField(
-        max_digits=14,
-        decimal_places=2,
-        default=0,
-        verbose_name="Tasa del día (Bs/USD)",
+    motivo = models.CharField(
+        max_length=500,
+        verbose_name="Motivo del ajuste",
+        help_text="Requerido. Describe brevemente la razón del ajuste.",
     )
-    fondo_caja_bs = models.DecimalField(
-        max_digits=14,
-        decimal_places=2,
-        default=0,
-        verbose_name="Fondo de caja (Bs)",
-    )
-    observaciones = models.TextField(blank=True, default="", verbose_name="Observaciones")
-    novedades = models.JSONField(
-        default=list,
-        blank=True,
-        verbose_name="Novedades (transacciones eliminadas)",
-    )
-    movimientos = models.JSONField(
-        default=list,
-        blank=True,
-        verbose_name="Movimientos de caja del borrador",
-    )
-    creado_en = models.DateTimeField(auto_now_add=True, verbose_name="Creado en")
-    actualizado_en = models.DateTimeField(auto_now=True, verbose_name="Actualizado en")
-    revision = models.PositiveIntegerField(default=0, verbose_name="Revisión")
-
-    class Meta:
-        ordering = ["-actualizado_en"]
-        verbose_name = "Borrador de cierre"
-        verbose_name_plural = "Borradores de cierre"
-        constraints = [
-            models.UniqueConstraint(
-                fields=["caja", "fecha", "turno"],
-                name="unique_borrador_por_caja_fecha_turno",
-            )
-        ]
-
-    def __str__(self):
-        return f"Borrador {self.caja} - {self.fecha:%d/%m/%Y} - {self.turno}"
-
-    @property
-    def total_bs(self):
-        return _redondear(
-            sum(
-                (t.monto_bs for t in self.transacciones.all()),
-                Decimal("0.00"),
-            )
-            + (self.fondo_caja_bs or Decimal("0.00"))
-        )
-
-    @property
-    def total_usd(self):
-        return _redondear(
-            sum(
-                (t.monto_usd for t in self.transacciones.all()),
-                Decimal("0.00"),
-            )
-        )
-
-    @property
-    def total_equivalente_bs(self):
-        if self.tasa:
-            return _redondear(self.total_bs + (self.total_usd * self.tasa))
-        return _redondear(self.total_bs)
-
-    @property
-    def cantidad_transacciones(self):
-        return len(self.transacciones.all())
-
-
-class BorradorTransaccion(models.Model):
-    """Transacción cargada en un borrador de cierre (sin guardar)."""
-
-    borrador = models.ForeignKey(
-        BorradorCierre,
-        on_delete=models.CASCADE,
-        related_name="transacciones",
-        verbose_name="Borrador",
-    )
-    metodo_pago = models.CharField(
-        max_length=20,
-        choices=MetodoPagoChoices.choices,
+    detalle = models.TextField(
         blank=True,
         default="",
-        verbose_name="Método de pago",
+        verbose_name="Detalle técnico",
+        help_text="Resumen de qué se agregó, editó o eliminó (auto-generado).",
     )
-    banco = models.CharField(
-        max_length=100, blank=True, default="", verbose_name="Banco o entidad"
+    creado_en = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name="Fecha y hora del ajuste",
     )
-    monto = models.DecimalField(
-        max_digits=14, decimal_places=2, default=0, verbose_name="Monto"
-    )
-    ref = models.CharField(
-        max_length=100, blank=True, default="", verbose_name="Referencia"
-    )
-    notas = models.CharField(
-        max_length=255, blank=True, default="", verbose_name="Notas"
-    )
-    orden = models.PositiveIntegerField(default=0, verbose_name="Orden")
 
     class Meta:
-        ordering = ["orden", "id"]
-        verbose_name = "Transacción de borrador"
-        verbose_name_plural = "Transacciones de borrador"
+        ordering = ["-creado_en"]
+        verbose_name = "Ajuste de supervisora"
+        verbose_name_plural = "Ajustes de supervisora"
+        # Nunca se debe poder editar este modelo desde admin ni vistas.
+        default_permissions = ("view",)
 
     def __str__(self):
-        return f"{self.get_metodo_pago_display()} - {self.banco} - {self.monto}"
+        usuario = self.usuario.get_full_name() if self.usuario else "Sistema"
+        return f"[{self.get_tipo_display()}] {usuario} — {self.creado_en:%d/%m/%Y %H:%M}"
 
-    @property
-    def monto_bs(self):
-        if MONEDA_POR_METODO.get(self.metodo_pago) == MONEDA_BS:
-            return self.monto
-        return Decimal("0.00")
+    def save(self, *args, **kwargs):
+        """Bloquea cualquier edición posterior a la creación."""
+        if self.pk:
+            raise ValueError(
+                "AjusteSupervisora es append-only: no se puede editar un registro existente."
+            )
+        super().save(*args, **kwargs)
 
-    @property
-    def monto_usd(self):
-        if MONEDA_POR_METODO.get(self.metodo_pago) == MONEDA_USD:
-            return self.monto
-        return Decimal("0.00")
+    def delete(self, *args, **kwargs):
+        """Bloquea la eliminación."""
+        raise ValueError(
+            "AjusteSupervisora es append-only: no se puede eliminar un registro de auditoría."
+        )

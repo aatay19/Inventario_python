@@ -10,6 +10,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.db import DataError, IntegrityError, OperationalError, transaction
 from django.db.models import Count, Prefetch, Q, Sum
+from django.db.models.deletion import ProtectedError
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -19,6 +20,7 @@ from django.views.decorators.http import require_POST
 
 from .forms import (
     BANCOS_CHOICES,
+    AjusteMotivoForm,
     CajaForm,
     CierreCajaForm,
     CierreHistorialFiltroForm,
@@ -32,14 +34,28 @@ from .forms import (
     ImagenCierreFormSet,
     ReporteFiltroForm,
 )
+from .services import (
+    CajaError,
+    CierreAprobadoError,
+    ConflictoRevisionError,
+    DatosInvalidosError,
+    OperacionNoPermitidaError,
+    SesionCerradaError,
+    abrir_o_obtener_sesion,
+    aplicar_ajuste_cierre,
+    cerrar_sesion_caja,
+    marcar_cuadre,
+    registrar_egreso_general,
+    registrar_movimiento_sesion,
+)
 from .models import (
-    BorradorCierre,
-    BorradorTransaccion,
+    AjusteSupervisora,
     Caja,
     CierreCaja,
     Departamento,
     DetalleCierre,
     EgresoGeneral,
+    EstadoSesionChoices,
     MONEDA_BS,
     MONEDA_POR_METODO,
     MONEDA_USD,
@@ -47,6 +63,7 @@ from .models import (
     EgresoCierre,
     CierreTransaccion,
     NovedadCierre,
+    TipoAjusteChoices,
     TipoSalidaChoices,
     TurnoChoices,
 )
@@ -55,9 +72,6 @@ from .permissions import (
     es_supervisor_o_superior,
     supervisor_required,
 )
-
-# Tiempo durante el cual se considera activo un borrador de cuadre.
-BORRADOR_VIGENCIA = timedelta(minutes=45)
 
 # Tipos disponibles en la sección «Movimiento de caja» del cuadre.
 # Crédito e insumos se registran como transacciones en Bs.
@@ -327,9 +341,9 @@ def index(request):
         Prefetch("cajas", queryset=Caja.objects.filter(activo=True))
     )
     conteo_cierres = Counter(
-        CierreCaja.objects.filter(fecha=hoy).values_list(
-            "caja__departamento_id", flat=True
-        )
+        CierreCaja.objects.filter(
+            fecha=hoy, estado=EstadoSesionChoices.CERRADA
+        ).values_list("caja__departamento_id", flat=True)
     )
 
     datos = []
@@ -438,121 +452,80 @@ def _decimal(valor, cuantia="0.01", limite=None):
     return numero
 
 
-def _borrador_vigente(caja, fecha, turno):
-    """Borrador activo para una caja, fecha y turno."""
-    limite = timezone.now() - BORRADOR_VIGENCIA
-    return (
-        BorradorCierre.objects.select_related("usuario")
-        .prefetch_related("transacciones")
-        .filter(
-            caja=caja,
-            fecha=fecha,
-            turno=turno,
-            actualizado_en__gte=limite,
+def _transacciones_desde_post(post):
+    """Lee las filas del formset de transacciones de un POST sin validarlas."""
+    try:
+        total_forms = int(post.get("transacciones-TOTAL_FORMS", "0") or 0)
+    except (TypeError, ValueError):
+        total_forms = 0
+
+    filas = []
+    for i in range(max(total_forms, 0)):
+        prefix = f"transacciones-{i}"
+        metodo = str(post.get(f"{prefix}-metodo_pago") or "").strip()[:20]
+        banco = str(post.get(f"{prefix}-banco") or "")[:100]
+        monto = _decimal(post.get(f"{prefix}-monto"), limite=MAX_DECIMAL_14)
+        ref = str(post.get(f"{prefix}-ref") or "")[:100]
+        notas = str(post.get(f"{prefix}-notas") or "")[:255]
+        if not any([banco, monto > 0, ref, notas]):
+            continue
+        filas.append(
+            {
+                "metodo_pago": metodo,
+                "banco": banco,
+                "monto": monto if monto > 0 else Decimal("0.00"),
+                "ref": ref,
+                "notas": notas,
+            }
         )
-        .first()
-    )
+    return filas
 
 
-def _limpiar_borradores_vencidos():
-    """Elimina los borradores que superaron los 45 minutos de vigencia."""
-    limite = timezone.now() - BORRADOR_VIGENCIA
-    BorradorCierre.objects.filter(actualizado_en__lt=limite).delete()
+def _guardar_sesion_desde_post(caja, hoy, turno, request, payload_post):
+    """Vuelca el POST en la sesión abierta para que un fallo no pierda datos.
 
-
-def _reconstruir_borrador_desde_post(caja, hoy, turno, request, payload_post):
-    """Vuelca el POST en el borrador para que un fallo no pierda ningún dato.
-
-    Devuelve la revisión guardada o ``None`` si no se pudo actualizar. Nunca
-    lanza una excepción: un problema al resguardar el borrador no debe tumbar la
-    respuesta ni borrar lo que el usuario ya tenía escrito.
+    Devuelve la revisi?n guardada o ``None`` si no se pudo actualizar. Nunca
+    lanza una excepci?n: un problema al resguardar el avance no debe tumbar la
+    respuesta ni borrar lo que el usuario ya ten?a escrito.
     """
     if not turno:
         return None
-
-    nombre = str(payload_post.get("nombre_cajera") or "")[:100]
-    tasa = _decimal(payload_post.get("tasa"), "0.01", limite=MAX_DECIMAL_14)
-    fondo_caja_bs = _decimal(payload_post.get("fondo_caja_bs"), "0.01", limite=MAX_DECIMAL_14)
-    observaciones = str(payload_post.get("observaciones") or "")
-
-    def _volcar(borrador):
-        borrador.usuario = request.user
-        borrador.nombre_cajera = nombre
-        borrador.tasa = tasa
-        borrador.fondo_caja_bs = fondo_caja_bs
-        borrador.observaciones = observaciones
-        borrador.novedades = _novedades_desde_post(payload_post)
-        if "egresos-TOTAL_FORMS" in payload_post:
-            borrador.movimientos = _movimientos_desde_post(payload_post)
-        borrador.actualizado_en = timezone.now()
-        borrador.revision = (borrador.revision or 0) + 1
-        borrador.save()
-
-        try:
-            total_forms = int(payload_post.get("transacciones-TOTAL_FORMS", "0") or 0)
-        except (TypeError, ValueError):
-            total_forms = 0
-
-        nuevas = []
-        orden = 0
-        for i in range(max(total_forms, 0)):
-            prefix = f"transacciones-{i}"
-            # Se guarda también el método inválido o vacío (recortado al largo
-            # del campo) para que la fila no desaparezca del borrador.
-            metodo = str(payload_post.get(f"{prefix}-metodo_pago") or "").strip()[:20]
-            banco = str(payload_post.get(f"{prefix}-banco") or "")[:100]
-            monto = _decimal(
-                payload_post.get(f"{prefix}-monto"), limite=MAX_DECIMAL_14
-            )
-            ref = str(payload_post.get(f"{prefix}-ref") or "")[:100]
-            notas = str(payload_post.get(f"{prefix}-notas") or "")[:255]
-
-            # Fila completamente vacía: no se guarda en el borrador.
-            if not any([banco, monto > 0, ref, notas]):
-                continue
-
-            nuevas.append(
-                BorradorTransaccion(
-                    borrador=borrador,
-                    metodo_pago=metodo,
-                    banco=banco,
-                    monto=monto if monto > 0 else Decimal("0.00"),
-                    ref=ref,
-                    notas=notas,
-                    orden=orden,
-                )
-            )
-            orden += 1
-
-        # Solo se reemplaza cuando hay filas nuevas que escribir. Si el POST
-        # llegó sin transacciones, se conserva el borrador anterior en lugar de
-        # vaciarlo: es preferible un dato viejo a perderlo.
-        if nuevas:
-            borrador.transacciones.all().delete()
-            BorradorTransaccion.objects.bulk_create(nuevas)
-        return borrador.revision
-
-    for intento in range(2):
-        try:
-            with transaction.atomic():
-                borrador, _ = BorradorCierre.objects.select_for_update().get_or_create(
-                    caja=caja,
-                    fecha=hoy,
-                    turno=turno,
-                    defaults={"usuario": request.user},
-                )
-                return _volcar(borrador)
-        except IntegrityError:
-            # Otra petición pudo crear el borrador al mismo tiempo. Se
-            # reintenta una vez para actualizarlo en lugar de descartar datos.
-            if intento == 0:
-                continue
-            logger.exception("No se pudo actualizar el borrador del cierre")
-            return None
-        except Exception:
-            logger.exception("No se pudo actualizar el borrador del cierre")
-            return None
-    return None
+    try:
+        cierre = registrar_movimiento_sesion(
+            caja=caja,
+            fecha=hoy,
+            turno=turno,
+            usuario=request.user,
+            nombre_cajera=str(payload_post.get("nombre_cajera") or "")[:100],
+            tasa=_decimal(
+                payload_post.get("tasa"), "0.01", limite=MAX_DECIMAL_14
+            ),
+            fondo_caja_bs=_decimal(
+                payload_post.get("fondo_caja_bs"), "0.01", limite=MAX_DECIMAL_14
+            ),
+            observaciones=str(payload_post.get("observaciones") or ""),
+            novedades=(
+                _novedades_desde_post(payload_post)
+                if "novedades_json" in payload_post
+                else None
+            ),
+            movimientos=(
+                _movimientos_desde_post(payload_post)
+                if "egresos-TOTAL_FORMS" in payload_post
+                else None
+            ),
+            transacciones=(
+                _transacciones_desde_post(payload_post)
+                if "transacciones-TOTAL_FORMS" in payload_post
+                else None
+            ),
+        )
+        return cierre.revision
+    except SesionCerradaError:
+        return None
+    except Exception:
+        logger.exception("No se pudo guardar el avance de la sesión de caja")
+        return None
 
 
 def _recortar(texto, limite=80):
@@ -906,7 +879,7 @@ def _formatear_errores_cierre(
         return (
             "<div><strong>No se guardó el cierre:</strong> revisa que los datos "
             "y montos ingresados sean válidos.</div>"
-            + _aviso_borrador_cierre(borrador_actualizado)
+            + _aviso_sesion_actualizada(borrador_actualizado)
         )
 
     encabezado = (
@@ -917,19 +890,19 @@ def _formatear_errores_cierre(
         "siguiente y vuelve a intentar."
         "</div>"
     )
-    return encabezado + "".join(secciones) + _aviso_borrador_cierre(
+    return encabezado + "".join(secciones) + _aviso_sesion_actualizada(
         borrador_actualizado
     )
 
 
-def _aviso_borrador_cierre(borrador_actualizado):
+def _aviso_sesion_actualizada(sesion_actualizada):
     """Nota final que explica qué pasó con los datos que el usuario envió."""
-    if borrador_actualizado:
+    if sesion_actualizada:
         return (
             "<div class='alert alert-info py-2 px-3 small mt-3 mb-0'>"
             "<i class='bi bi-shield-check me-1'></i> "
             "<strong>Tus datos están a salvo:</strong> siguen escritos en el "
-            "formulario y el borrador se actualizó con todo lo que enviaste. "
+            "formulario y la sesión se actualizó con todo lo que enviaste. "
             "No se borró ninguna fila ni ningún dato."
             "</div>"
         )
@@ -937,7 +910,7 @@ def _aviso_borrador_cierre(borrador_actualizado):
         "<div class='alert alert-danger py-2 px-3 small mt-3 mb-0'>"
         "<i class='bi bi-exclamation-triangle me-1'></i> "
         "<strong>Tus datos siguen en el formulario.</strong> No se pudo "
-        "actualizar el borrador, así que <strong>no recargues la página</strong>: "
+        "actualizar la sesión, así que <strong>no recargues la página</strong>: "
         "corrige lo indicado y vuelve a guardar."
         "</div>"
     )
@@ -975,24 +948,8 @@ def _mensaje_error_sistema(exc, borrador_actualizado=True):
         "<strong>Se revirtió todo (rollback):</strong> no se creó el cierre ni "
         "quedaron transacciones, salidas o imágenes registradas a medias."
         "</div>"
-        + _aviso_borrador_cierre(borrador_actualizado)
+        + _aviso_sesion_actualizada(borrador_actualizado)
     )
-
-
-def _resumen_borrador(borrador):
-    """Datos del borrador listos para el template o el JSON del estado."""
-    if not borrador:
-        return None
-    return {
-        "turno": borrador.turno,
-        "revision": borrador.revision,
-        "usuario": borrador.usuario.get_username() if borrador.usuario else "",
-        "actualizado": timezone.localtime(borrador.actualizado_en).strftime("%H:%M"),
-        "transacciones": borrador.cantidad_transacciones,
-        "total_bs": f"{borrador.total_bs:.2f}",
-        "total_usd": f"{borrador.total_usd:.2f}",
-        "total_equivalente_bs": f"{borrador.total_equivalente_bs:.2f}",
-    }
 
 
 def _rol_usuario(user):
@@ -1005,8 +962,8 @@ def _ocultar_totales_para(user):
     return not getattr(user, "is_superuser", False) and _rol_usuario(user).lower() == "cuadre_caja"
 
 
-def _serializar_transacciones(borrador):
-    """Transacciones del borrador tal como las consume el formulario."""
+def _serializar_transacciones(cierre):
+    """Transacciones de la sesión tal como las consume el formulario."""
     return [
         {
             "metodo_pago": t.metodo_pago,
@@ -1015,8 +972,102 @@ def _serializar_transacciones(borrador):
             "ref": t.ref,
             "notas": t.notas,
         }
-        for t in borrador.transacciones.all()
+        for t in cierre.transacciones.all()
     ]
+
+
+def _serializar_movimientos(cierre):
+    """Egresos de la sesión tal como los consume el formulario."""
+    return [
+        {
+            "tipo": e.tipo,
+            "moneda": e.moneda,
+            "cedula": e.cedula,
+            "telefono": e.telefono,
+            "banco": e.banco,
+            "monto": f"{e.monto:.2f}",
+            "referencia": e.referencia,
+        }
+        for e in cierre.egresos.all()
+    ]
+
+
+def _serializar_novedades(cierre):
+    """Novedades de la sesión tal como las consume el formulario."""
+    return [
+        {
+            "metodo_pago": n.metodo_pago,
+            "banco": n.banco,
+            "monto": f"{n.monto:.2f}",
+            "ref": n.ref,
+            "notas": n.notas,
+        }
+        for n in cierre.novedades.all()
+    ]
+
+
+def _resumen_sesion(cierre):
+    """Datos de la sesión listos para el template o el JSON del estado."""
+    if not cierre:
+        return None
+    momento = cierre.cerrado_en or cierre.fecha_registro
+    return {
+        "turno": cierre.turno,
+        "estado": cierre.estado,
+        "revision": cierre.revision,
+        "usuario": cierre.usuario.get_username() if cierre.usuario else "",
+        "actualizado": timezone.localtime(momento).strftime("%H:%M"),
+        "transacciones": len(cierre.transacciones.all()),
+        "total_bs": f"{cierre.total_bs:.2f}",
+        "total_usd": f"{cierre.total_usd:.2f}",
+        "total_equivalente_bs": f"{cierre.total_equivalente_bs:.2f}",
+    }
+
+
+def _ultimo_ajuste_info(cierre):
+    ajuste = (
+        cierre.ajustes.select_related("usuario")
+        .order_by("-creado_en")
+        .first()
+    )
+    if ajuste is None:
+        return None
+    usuario = ajuste.usuario
+    return {
+        "tipo": ajuste.get_tipo_display(),
+        "motivo": ajuste.motivo,
+        "usuario": (usuario.get_full_name() or usuario.username) if usuario else "Supervisora",
+        "creado_en": timezone.localtime(ajuste.creado_en).strftime("%d/%m/%Y %H:%M"),
+    }
+
+
+def _datos_estado_sesion(cierre):
+    """Estado completo de la sesión para sincronizar formularios abiertos."""
+    usuario = cierre.usuario
+    momento = cierre.cerrado_en or cierre.fecha_registro
+    return {
+        "estado": cierre.estado,
+        "revision": cierre.revision,
+        "ajustes": cierre.ajustes.count(),
+        "usuario": usuario.get_username() if usuario else "",
+        "usuario_id": usuario.id if usuario else None,
+        "usuario_rol": _rol_usuario(usuario),
+        "usuario_es_supervisor": (
+            es_supervisor_o_superior(usuario) if usuario else False
+        ),
+        "actualizado": timezone.localtime(momento).strftime("%H:%M:%S"),
+        "nombre_cajera": cierre.nombre_cajera,
+        "tasa": f"{cierre.tasa:.2f}" if cierre.tasa else "",
+        "fondo_caja_bs": f"{cierre.fondo_caja_bs:.2f}" if cierre.fondo_caja_bs else "",
+        "observaciones": cierre.observaciones,
+        "transacciones": _serializar_transacciones(cierre),
+        "novedades": _serializar_novedades(cierre),
+        "movimientos": _serializar_movimientos(cierre),
+        "total_bs": f"{cierre.total_bs:.2f}",
+        "total_usd": f"{cierre.total_usd:.2f}",
+        "total_equivalente_bs": f"{cierre.total_equivalente_bs:.2f}",
+        "cuadre_si_no": cierre.cuadre_si_no,
+    }
 
 
 def _normalizar_novedades(lista, limite=500):
@@ -1063,89 +1114,68 @@ def _novedades_desde_post(post):
     return _normalizar_novedades(lista)
 
 
-def _datos_estado_borrador(borrador):
-    """Estado completo del borrador para sincronizar formularios abiertos."""
-    usuario = borrador.usuario
-    return {
-        "revision": borrador.revision,
-        "usuario": usuario.get_username() if usuario else "",
-        "usuario_id": usuario.id if usuario else None,
-        "usuario_rol": _rol_usuario(usuario),
-        "usuario_es_supervisor": (
-            es_supervisor_o_superior(usuario) if usuario else False
-        ),
-        "actualizado": timezone.localtime(borrador.actualizado_en).strftime("%H:%M:%S"),
-        "nombre_cajera": borrador.nombre_cajera,
-        "tasa": f"{borrador.tasa:.2f}" if borrador.tasa else "",
-        "fondo_caja_bs": f"{borrador.fondo_caja_bs:.2f}" if borrador.fondo_caja_bs else "",
-        "observaciones": borrador.observaciones,
-        "transacciones": _serializar_transacciones(borrador),
-        "novedades": list(borrador.novedades or []),
-        "movimientos": list(borrador.movimientos or []),
-    }
-
-
 @cuadre_caja_required
 @never_cache
 def departamento_detalle(request, slug):
-    """Muestra las cajas de un departamento y sus cierres del día."""
-    _limpiar_borradores_vencidos()
+    """Muestra las cajas de un departamento y sus sesiones del d?a."""
     departamento = get_object_or_404(Departamento, slug=slug, activo=True)
     hoy = timezone.localdate()
     cajas = list(departamento.cajas.filter(activo=True).order_by("numero"))
 
-    cierres_por_caja = {}
-    for cierre in CierreCaja.objects.filter(caja__in=cajas, fecha=hoy).prefetch_related(
-        "egresos"
+    sesiones_por_caja = {}
+    for cierre in (
+        CierreCaja.objects.filter(caja__in=cajas, fecha=hoy)
+        .select_related("usuario")
+        .prefetch_related("egresos", "transacciones", "novedades", "ajustes")
     ):
-        cierres_por_caja.setdefault(cierre.caja_id, {})[cierre.turno] = cierre
+        sesiones_por_caja.setdefault(cierre.caja_id, {})[cierre.turno] = cierre
 
     ultimos_cierres = {}
-    for cierre in CierreCaja.objects.filter(caja__in=cajas).prefetch_related(
-        "egresos"
-    ).order_by("caja_id", "-fecha", "-fecha_registro"):
+    for cierre in (
+        CierreCaja.objects.filter(caja__in=cajas, estado=EstadoSesionChoices.CERRADA)
+        .prefetch_related("egresos")
+        .order_by("caja_id", "-fecha", "-fecha_registro")
+    ):
         ultimos_cierres.setdefault(cierre.caja_id, cierre)
-
-    limite_borradores = timezone.now() - BORRADOR_VIGENCIA
-    borradores_hoy = {
-        (borrador.caja_id, borrador.turno): borrador
-        for borrador in BorradorCierre.objects.filter(
-            caja__in=cajas,
-            fecha=hoy,
-            actualizado_en__gte=limite_borradores,
-        )
-        .select_related("usuario")
-        .prefetch_related("transacciones")
-        if borrador.turno not in cierres_por_caja.get(borrador.caja_id, {})
-    }
 
     datos = []
     for caja in cajas:
-        cierres_hoy = cierres_por_caja.get(caja.id, {})
+        sesiones = sesiones_por_caja.get(caja.id, {})
+        cerradas = {
+            turno: cierre
+            for turno, cierre in sesiones.items()
+            if cierre.estado == EstadoSesionChoices.CERRADA
+        }
+        abiertas = {
+            turno: cierre
+            for turno, cierre in sesiones.items()
+            if cierre.estado == EstadoSesionChoices.ABIERTA
+        }
+        # El total operativo de la caja incluye lo ya cerrado y lo que est?
+        # en curso, para que el departamento refleje el dinero real.
         total_bs = sum(
-            (cierre.total_bs for cierre in cierres_hoy.values()),
+            (cierre.total_bs for cierre in sesiones.values()),
             Decimal("0.00"),
         )
         total_usd = sum(
-            (cierre.total_usd for cierre in cierres_hoy.values()),
+            (cierre.total_usd for cierre in sesiones.values()),
             Decimal("0.00"),
         )
         total_equivalente_bs = sum(
-            (cierre.total_equivalente_bs for cierre in cierres_hoy.values()),
+            (cierre.total_equivalente_bs for cierre in sesiones.values()),
             Decimal("0.00"),
         )
         datos.append(
             {
                 "caja": caja,
-                "cierres_hoy": cierres_hoy,
+                "cierres_hoy": cerradas,
+                "sesiones_abiertas": abiertas,
                 "ultimo_cierre": ultimos_cierres.get(caja.id),
                 "total_bs": total_bs,
                 "total_usd": total_usd,
                 "total_equivalente_bs": total_equivalente_bs,
-                "borradores": {
-                    turno: _resumen_borrador(
-                        borradores_hoy.get((caja.id, turno))
-                    )
+                "abiertas": {
+                    turno: _resumen_sesion(abiertas.get(turno))
                     for turno in (TurnoChoices.AM, TurnoChoices.PM)
                 },
             }
@@ -1175,35 +1205,30 @@ def departamento_estado(request, slug):
     es_supervisor = es_supervisor_o_superior(request.user)
     ocultar_totales = _ocultar_totales_para(request.user)
 
-    cierres_por_caja = {}
-    for cierre in CierreCaja.objects.filter(caja__in=cajas, fecha=hoy).prefetch_related(
-        "egresos"
-    ):
-        cierres_por_caja.setdefault(cierre.caja_id, {})[cierre.turno] = cierre
-
-    limite_borradores = timezone.now() - BORRADOR_VIGENCIA
-    borradores_hoy = {
-        (borrador.caja_id, borrador.turno): borrador
-        for borrador in BorradorCierre.objects.filter(
-            caja__in=cajas,
-            fecha=hoy,
-            actualizado_en__gte=limite_borradores,
-        )
+    sesiones_por_caja = {}
+    for cierre in (
+        CierreCaja.objects.filter(caja__in=cajas, fecha=hoy)
         .select_related("usuario")
-        .prefetch_related("transacciones")
-        if borrador.turno not in cierres_por_caja.get(borrador.caja_id, {})
-    }
+        .prefetch_related("egresos", "transacciones", "novedades", "ajustes")
+    ):
+        sesiones_por_caja.setdefault(cierre.caja_id, {})[cierre.turno] = cierre
 
     datos = {}
     total_cierres = 0
     for caja in cajas:
-        cierres_hoy = cierres_por_caja.get(caja.id, {})
+        sesiones = sesiones_por_caja.get(caja.id, {})
         turnos = {}
+        abiertas_caja = {}
         for turno in (TurnoChoices.AM, TurnoChoices.PM):
-            cierre = cierres_hoy.get(turno)
-            if cierre:
+            cierre = sesiones.get(turno)
+            if cierre is None:
+                turnos[turno] = {"registrado": False, "estado": "PENDIENTE"}
+                abiertas_caja[turno] = None
+                continue
+            if cierre.estado == EstadoSesionChoices.CERRADA:
                 turnos[turno] = {
                     "registrado": True,
+                    "estado": cierre.estado,
                     "cajera": cierre.nombre_cajera,
                     "total_bs": "" if ocultar_totales else f"{cierre.total_bs:.2f}",
                     "total_usd": "" if ocultar_totales else f"{cierre.total_usd:.2f}",
@@ -1212,50 +1237,65 @@ def departamento_estado(request, slug):
                         else f"{cierre.total_equivalente_bs:.2f}"
                     ),
                 }
+                abiertas_caja[turno] = None
+                total_cierres += 1
             else:
-                turnos[turno] = {"registrado": False}
-
-        total_cierres += len(cierres_hoy)
-        borradores_caja = {}
-        for turno in (TurnoChoices.AM, TurnoChoices.PM):
-            res_borrador = _resumen_borrador(borradores_hoy.get((caja.id, turno)))
-            if res_borrador:
+                resumen = _resumen_sesion(cierre)
                 if ocultar_totales:
-                    res_borrador["total_bs"] = ""
-                    res_borrador["total_usd"] = ""
+                    resumen["total_bs"] = ""
+                    resumen["total_usd"] = ""
                 if not es_supervisor:
-                    res_borrador["total_equivalente_bs"] = ""
-            borradores_caja[turno] = res_borrador
+                    resumen["total_equivalente_bs"] = ""
+                turnos[turno] = {
+                    "registrado": False,
+                    "estado": cierre.estado,
+                    "abierta": True,
+                    "cajera": cierre.nombre_cajera,
+                    "total_bs": resumen["total_bs"],
+                    "total_usd": resumen["total_usd"],
+                    "total_equivalente_bs": resumen["total_equivalente_bs"],
+                    "cierre_id": cierre.id,
+                }
+                abiertas_caja[turno] = resumen
 
+        totales = {
+            "total_bs": sum(
+                (c.total_bs for c in sesiones.values()), Decimal("0.00")
+            ),
+            "total_usd": sum(
+                (c.total_usd for c in sesiones.values()), Decimal("0.00")
+            ),
+            "total_equivalente_bs": sum(
+                (c.total_equivalente_bs for c in sesiones.values()), Decimal("0.00")
+            ),
+        }
         datos[str(caja.id)] = {
             "turnos": turnos,
             "total_bs": (
-                f"{sum((c.total_bs for c in cierres_hoy.values()), Decimal('0.00')):.2f}"
+                f"{totales['total_bs']:.2f}"
                 if es_supervisor and not ocultar_totales else ""
             ),
             "total_usd": (
-                f"{sum((c.total_usd for c in cierres_hoy.values()), Decimal('0.00')):.2f}"
+                f"{totales['total_usd']:.2f}"
                 if es_supervisor and not ocultar_totales else ""
             ),
             "total_equivalente_bs": (
-                f"{sum((c.total_equivalente_bs for c in cierres_hoy.values()), Decimal('0.00')):.2f}"
+                f"{totales['total_equivalente_bs']:.2f}"
                 if es_supervisor and not ocultar_totales else ""
             ),
-            "borradores": borradores_caja,
+            "abiertas": abiertas_caja,
         }
 
     return JsonResponse({"cajas": datos, "cierres_hoy": total_cierres})
 
 
 @cuadre_caja_required
-def borrador_guardar(request, caja_id, turno):
-    """Guarda (sin registrar el cierre) el avance de un cuadre en curso."""
+def sesion_guardar(request, caja_id, turno):
+    """Guarda parcialmente el avance de una sesión de caja abierta."""
     if request.method != "POST":
         return JsonResponse(
-            {"ok": False, "error": "Método no permitido."}, status=405
+            {"ok": False, "error": "M?todo no permitido."}, status=405
         )
-
-    _limpiar_borradores_vencidos()
 
     caja = get_object_or_404(
         Caja.objects.select_related("departamento"), pk=caja_id, activo=True
@@ -1263,29 +1303,20 @@ def borrador_guardar(request, caja_id, turno):
     turnos_validos = {valor for valor, _ in TurnoChoices.choices}
     if turno not in turnos_validos:
         return JsonResponse(
-            {"ok": False, "error": "El turno indicado no es válido."}, status=400
-        )
-
-    hoy = timezone.localdate()
-    if CierreCaja.objects.filter(caja=caja, fecha=hoy, turno=turno).exists():
-        return JsonResponse(
-            {"ok": False, "error": "El turno ya fue registrado."}, status=409
+            {"ok": False, "error": "El turno indicado no es v?lido."}, status=400
         )
 
     try:
         payload = json.loads(request.body.decode("utf-8") or "{}")
     except (json.JSONDecodeError, UnicodeDecodeError):
         return JsonResponse(
-            {"ok": False, "error": "Datos inválidos."}, status=400
+            {"ok": False, "error": "Datos inv?lidos."}, status=400
         )
     if not isinstance(payload, dict):
         return JsonResponse(
-            {"ok": False, "error": "Datos inválidos."}, status=400
+            {"ok": False, "error": "Datos inv?lidos."}, status=400
         )
 
-    # ``None`` significa "el aviso no incluyó transacciones" (payload
-    # incompleto): en ese caso no se toca lo que ya está en el borrador. Una
-    # lista vacía sí es intencional y limpia las filas.
     transacciones = payload.get("transacciones")
     if transacciones is not None and not isinstance(transacciones, list):
         transacciones = None
@@ -1295,134 +1326,169 @@ def borrador_guardar(request, caja_id, turno):
     except (TypeError, ValueError):
         revision_cliente = None
 
-    with transaction.atomic():
-        borrador, creado = BorradorCierre.objects.select_for_update().get_or_create(
+    novedades = payload.get("novedades")
+    movimientos = payload.get("movimientos")
+
+    try:
+        cierre = registrar_movimiento_sesion(
             caja=caja,
-            fecha=hoy,
+            fecha=timezone.localdate(),
             turno=turno,
-            defaults={"usuario": request.user},
+            usuario=request.user,
+            nombre_cajera=str(payload.get("nombre_cajera") or "")[:100],
+            tasa=_decimal(payload.get("tasa"), "0.01", limite=MAX_DECIMAL_14),
+            fondo_caja_bs=_decimal(
+                payload.get("fondo_caja_bs"), "0.01", limite=MAX_DECIMAL_14
+            ),
+            observaciones=str(payload.get("observaciones") or ""),
+            novedades=_normalizar_novedades(novedades)
+            if isinstance(novedades, list)
+            else None,
+            movimientos=_normalizar_movimientos(movimientos)
+            if isinstance(movimientos, list)
+            else None,
+            transacciones=transacciones,
+            revision_cliente=revision_cliente,
         )
-
-        # Control de concurrencia: si otro usuario guardó antes, se devuelve el
-        # estado actual para que su formulario se sincronice sin sobrescribirlo.
-        if (
-            not creado
-            and revision_cliente is not None
-            and borrador.revision != revision_cliente
-        ):
-            actual = (
-                BorradorCierre.objects.select_related("usuario")
-                .prefetch_related("transacciones")
-                .get(pk=borrador.pk)
-            )
-            return JsonResponse(
-                {
-                    "ok": False,
-                    "conflicto": True,
-                    "borrador": _datos_estado_borrador(actual),
-                },
-                status=409,
-            )
-
-        borrador.usuario = request.user
-        borrador.nombre_cajera = str(payload.get("nombre_cajera") or "")[:100]
-        borrador.tasa = _decimal(payload.get("tasa"), "0.01", limite=MAX_DECIMAL_14)
-        borrador.fondo_caja_bs = _decimal(payload.get("fondo_caja_bs"), "0.01", limite=MAX_DECIMAL_14)
-        borrador.observaciones = str(payload.get("observaciones") or "")
-        novedades = payload.get("novedades")
-        if isinstance(novedades, list):
-            borrador.novedades = _normalizar_novedades(novedades)
-        movimientos = payload.get("movimientos")
-        if isinstance(movimientos, list):
-            borrador.movimientos = _normalizar_movimientos(movimientos)
-        borrador.revision = (borrador.revision or 0) + 1
-        borrador.save()
-
-        if transacciones is not None:
-            borrador.transacciones.all().delete()
-            nuevas = []
-            for orden, item in enumerate(transacciones):
-                if not isinstance(item, dict):
-                    continue
-                # Se guarda cualquier método (incluso vacío o desconocido) para no
-                # perder la fila; el método inválido se corrige al restaurarla.
-                metodo = str(item.get("metodo_pago") or "").strip()[:20]
-                monto = _decimal(item.get("monto"), limite=MAX_DECIMAL_14)
-                banco = str(item.get("banco") or "")[:100]
-                ref = str(item.get("ref") or "")[:100]
-                notas = str(item.get("notas") or "")[:255]
-                # Se conserva cualquier fila con datos, incluso si todavía no
-                # tiene monto: así el borrador nunca pierde lo escrito.
-                if not any([banco, ref.strip(), notas.strip(), monto > 0]):
-                    continue
-                nuevas.append(
-                    BorradorTransaccion(
-                        borrador=borrador,
-                        metodo_pago=metodo,
-                        banco=banco,
-                        monto=monto if monto > 0 else Decimal("0.00"),
-                        ref=ref,
-                        notas=notas,
-                        orden=orden,
-                    )
-                )
-            if nuevas:
-                BorradorTransaccion.objects.bulk_create(nuevas)
-
-    borrador = (
-        BorradorCierre.objects.select_related("usuario")
-        .prefetch_related("transacciones")
-        .get(pk=borrador.pk)
-    )
-    return JsonResponse({"ok": True, "borrador": _resumen_borrador(borrador)})
-
-
-@cuadre_caja_required
-@never_cache
-def borrador_estado(request, caja_id, turno):
-    """Estado del borrador compartido para sincronizar formularios abiertos."""
-    caja = get_object_or_404(Caja, pk=caja_id, activo=True)
-    turnos_validos = {valor for valor, _ in TurnoChoices.choices}
-    if turno not in turnos_validos:
+    except ConflictoRevisionError as exc:
+        actual = (
+            CierreCaja.objects.select_related("usuario")
+            .prefetch_related("transacciones", "egresos", "novedades", "ajustes")
+            .get(pk=exc.cierre.pk)
+        )
         return JsonResponse(
-            {"ok": False, "error": "El turno indicado no es válido."}, status=400
+            {
+                "ok": False,
+                "conflicto": True,
+                "borrador": _datos_estado_sesion(actual),
+                "sesion": _datos_estado_sesion(actual),
+            },
+            status=exc.http_status,
         )
+    except CajaError as exc:
+        respuesta = {
+            "ok": False,
+            "cerrado": isinstance(exc, SesionCerradaError),
+            "codigo": exc.codigo,
+            "error": exc.mensaje,
+        }
+        if isinstance(exc, SesionCerradaError):
+            cierre = (
+                CierreCaja.objects.select_related("usuario")
+                .prefetch_related("ajustes__usuario")
+                .filter(caja=caja, fecha=timezone.localdate(), turno=turno)
+                .first()
+            )
+            if cierre is not None:
+                respuesta.update(
+                    {
+                        "cierre_id": cierre.id,
+                        "cuadre_si_no": cierre.cuadre_si_no,
+                        "estado": cierre.estado,
+                        "ultimo_ajuste": _ultimo_ajuste_info(cierre),
+                    }
+                )
+        return JsonResponse(respuesta, status=exc.http_status)
 
-    hoy = timezone.localdate()
-    if CierreCaja.objects.filter(caja=caja, fecha=hoy, turno=turno).exists():
-        return JsonResponse({"ok": True, "cerrado": True, "borrador": None})
-
-    borrador = _borrador_vigente(caja, hoy, turno)
+    cierre = (
+        CierreCaja.objects.select_related("usuario")
+        .prefetch_related("transacciones", "egresos", "novedades", "ajustes")
+        .get(pk=cierre.pk)
+    )
     return JsonResponse(
         {
             "ok": True,
-            "cerrado": False,
-            "borrador": _datos_estado_borrador(borrador) if borrador else None,
+            "borrador": _resumen_sesion(cierre),
+            "sesion": _resumen_sesion(cierre),
         }
     )
 
 
 @cuadre_caja_required
+@never_cache
+def sesion_estado(request, caja_id, turno):
+    """Estado de la sesión de caja para sincronizar formularios abiertos."""
+    caja = get_object_or_404(Caja, pk=caja_id, activo=True)
+    turnos_validos = {valor for valor, _ in TurnoChoices.choices}
+    if turno not in turnos_validos:
+        return JsonResponse(
+            {"ok": False, "error": "El turno indicado no es v?lido."}, status=400
+        )
+
+    cierre = (
+        CierreCaja.objects.select_related("usuario")
+        .prefetch_related("transacciones", "egresos", "novedades", "ajustes__usuario")
+        .filter(caja=caja, fecha=timezone.localdate(), turno=turno)
+        .first()
+    )
+    if cierre is None:
+        return JsonResponse(
+            {
+                "ok": True,
+                "estado": "PENDIENTE",
+                "cerrado": False,
+                "revision": 0,
+                "ajustes": 0,
+                "cuadre_si_no": "",
+                "ultimo_ajuste": None,
+                "borrador": None,
+                "sesion": None,
+            }
+        )
+
+    abierta = cierre.esta_abierta
+    return JsonResponse(
+        {
+            "ok": True,
+            "estado": cierre.estado,
+            "cerrado": not abierta,
+            "cierre_id": cierre.id,
+            "revision": cierre.revision,
+            "ajustes": cierre.ajustes.count(),
+            "cuadre_si_no": cierre.cuadre_si_no,
+            "ultimo_ajuste": _ultimo_ajuste_info(cierre),
+            "totales": {
+                "total_bs": f"{cierre.total_bs:.2f}",
+                "total_usd": f"{cierre.total_usd:.2f}",
+                "total_equivalente_bs": f"{cierre.total_equivalente_bs:.2f}",
+            },
+            "borrador": _datos_estado_sesion(cierre) if abierta else None,
+            "sesion": _datos_estado_sesion(cierre),
+        }
+    )
+
+
 def egresos(request):
     """Registra egresos, devoluciones o abonos independientes de los cuadres."""
     if request.method == "POST":
         form = EgresoGeneralForm(request.POST, request.FILES)
         if form.is_valid():
-            egreso = form.save(commit=False)
-            egreso.tipo = egreso.tipo or TipoSalidaChoices.EGRESO
-            egreso.moneda = egreso.moneda or MONEDA_BS
-            egreso.monto = egreso.monto or Decimal("0.00")
-            egreso.usuario = request.user
-            egreso.save()
-            if egreso.es_abono:
-                mensaje_extra = " Registro informativo: no se resta de ningún total."
-            else:
-                mensaje_extra = ""
-            messages.success(
-                request,
-                f"{egreso.get_tipo_display()} registrado correctamente.{mensaje_extra}",
-            )
-            return redirect("cuadre_caja:egresos")
+            cd = form.cleaned_data
+            try:
+                egreso = registrar_egreso_general(
+                    usuario=request.user,
+                    tipo=cd.get("tipo") or TipoSalidaChoices.EGRESO,
+                    motivo=cd.get("motivo") or "",
+                    monto=cd.get("monto") or Decimal("0.00"),
+                    moneda=cd.get("moneda") or MONEDA_BS,
+                    cedula=cd.get("cedula") or "",
+                    telefono=cd.get("telefono") or "",
+                    banco=cd.get("banco") or "",
+                    referencia=cd.get("referencia") or "",
+                    tasa_dia=cd.get("tasa_dia"),
+                    imagen=cd.get("imagen"),
+                )
+                if egreso.es_abono:
+                    mensaje_extra = " Registro informativo: no se resta de ningún total."
+                else:
+                    mensaje_extra = ""
+                messages.success(
+                    request,
+                    f"{egreso.get_tipo_display()} registrado correctamente.{mensaje_extra}",
+                )
+                return redirect("cuadre_caja:egresos")
+            except CajaError as exc:
+                messages.error(request, exc.mensaje)
         messages.error(request, "Revisa los datos del egreso, devolución o abono.")
     else:
         form = EgresoGeneralForm()
@@ -1480,64 +1546,75 @@ def egreso_confirmar_banco(request, egreso_id):
 
 @cuadre_caja_required
 @never_cache
+@cuadre_caja_required
+@never_cache
 def cerrar_caja(request, caja_id, turno=None):
-    """Registra el cierre diario de una caja (turno fijo AM/PM si se indica)."""
+    """Abre, continúa y cierra la sesión diaria de una caja."""
     caja = get_object_or_404(
         Caja.objects.select_related("departamento"), pk=caja_id, activo=True
     )
 
     turnos_validos = {valor for valor, _ in TurnoChoices.choices}
     if turno is not None and turno not in turnos_validos:
-        messages.error(request, "El turno indicado no es válido.")
+        messages.error(request, "El turno indicado no es v?lido.")
         return redirect("cuadre_caja:departamento_detalle", caja.departamento.slug)
 
     hoy = timezone.localdate()
-    turnos_registrados = set(
-        CierreCaja.objects.filter(caja=caja, fecha=hoy).values_list("turno", flat=True)
-    )
+    sesion = None
+    turno_efectivo = turno
 
-    # Si el turno específico ya está registrado hoy, no se permite repetirlo.
-    if turno and turno in turnos_registrados:
-        messages.error(
-            request,
-            f"La caja “{caja.nombre}” ya tiene registrado el turno {turno} para hoy "
-            f"({hoy:%d/%m/%Y}).",
+    if turno:
+        sesion = abrir_o_obtener_sesion(
+            caja=caja, fecha=hoy, turno=turno, usuario=request.user
         )
-        return redirect("cuadre_caja:departamento_detalle", caja.departamento.slug)
+    elif request.method == "POST":
+        turno_post = (request.POST.get("turno") or "").strip()
+        if turno_post in turnos_validos:
+            turno_efectivo = turno_post
+            sesion = abrir_o_obtener_sesion(
+                caja=caja, fecha=hoy, turno=turno_post, usuario=request.user
+            )
 
-    # Si ya existen ambos turnos (AM y PM) para esta caja hoy, no se permite registrar otro cuadre.
-    if TurnoChoices.AM in turnos_registrados and TurnoChoices.PM in turnos_registrados:
-        messages.error(
+    if sesion is not None and sesion.esta_cerrada:
+        messages.info(
             request,
-            f"La caja “{caja.nombre}” ya tiene los turnos AM y PM registrados para hoy "
-            f"({hoy:%d/%m/%Y}). No se puede registrar otro cuadre.",
+            f"La sesión de {caja.nombre} ({sesion.get_turno_display()}) ya fue "
+            f"cerrada. Se muestra su comprobante en modo lectura.",
         )
-        return redirect("cuadre_caja:departamento_detalle", caja.departamento.slug)
+        return redirect("cuadre_caja:cierre_detalle", cierre_id=sesion.id)
 
-    borrador_revision = 0
-    borrador_actualizado = True
+    sesion_revision = sesion.revision if sesion else 0
+    sesion_actualizada = True
     novedades_iniciales = []
     movimientos_iniciales = []
 
     if request.method == "POST":
         # Las filas del formset se renumeran antes de validar para que ninguna
-        # transacción se pierda si el navegador envía prefijos inconsistentes.
+        # transacción se pierda si el navegador env?a prefijos inconsistentes.
         datos_post = _normalizar_transacciones_post(request.POST)
         if not es_supervisor_o_superior(request.user):
             datos_post = _proteger_notas_pago_movil(datos_post)
         novedades_iniciales = _novedades_desde_post(datos_post)
-        form = CierreCajaForm(datos_post, caja=caja, turno=turno)
+        form = CierreCajaForm(
+            datos_post, caja=caja, turno=turno, instance=sesion
+        )
         egresos_formset = EgresoCierreFormSet(
-            datos_post, request.FILES, prefix="egresos", instance=CierreCaja()
+            datos_post,
+            request.FILES,
+            prefix="egresos",
+            instance=sesion or CierreCaja(),
         )
         tarjetas_egreso, egresos_total_forms, egresos_initial_forms = (
             _tarjetas_egreso(egresos_formset, datos_post)
         )
         transacciones_formset = CierreTransaccionFormSet(
-            datos_post, prefix="transacciones", instance=CierreCaja()
+            datos_post, prefix="transacciones", instance=sesion or CierreCaja()
         )
         imagenes_formset = ImagenCierreFormSet(
-            datos_post, request.FILES, prefix="imagenes", instance=CierreCaja()
+            datos_post,
+            request.FILES,
+            prefix="imagenes",
+            instance=sesion or CierreCaja(),
         )
 
         valido_form = form.is_valid()
@@ -1546,56 +1623,29 @@ def cerrar_caja(request, caja_id, turno=None):
         valido_imagenes = imagenes_formset.is_valid()
 
         if valido_form and valido_egresos and valido_trans and valido_imagenes:
+            if sesion is None:
+                turno_efectivo = turno or form.cleaned_data.get("turno")
+                sesion = abrir_o_obtener_sesion(
+                    caja=caja,
+                    fecha=hoy,
+                    turno=turno_efectivo,
+                    usuario=request.user,
+                )
+                if sesion.esta_cerrada:
+                    messages.error(request, "La sesión ya fue cerrada.")
+                    return redirect(
+                        "cuadre_caja:cierre_detalle", cierre_id=sesion.id
+                    )
             try:
-                with transaction.atomic():
-                    cierre = form.save(commit=False)
-                    cierre.caja = caja
-                    cierre.fecha = form.fecha
-                    cierre.usuario = request.user
-                    cierre.save()
-
-                    egresos_formset.instance = cierre
-                    egresos_formset.save()
-
-                    imagenes_formset.instance = cierre
-                    imagenes_formset.save()
-
-                    transacciones_guardadas = transacciones_formset.save(commit=False)
-                    total_bs = Decimal("0.00")
-                    total_usd = Decimal("0.00")
-                    transacciones_a_crear = []
-                    for t in transacciones_guardadas:
-                        t.cierre = cierre
-                        transacciones_a_crear.append(t)
-                        if MONEDA_POR_METODO.get(t.metodo_pago) == MONEDA_USD:
-                            total_usd += t.monto or Decimal("0.00")
-                        else:
-                            total_bs += t.monto or Decimal("0.00")
-
-                    if transacciones_a_crear:
-                        CierreTransaccion.objects.bulk_create(transacciones_a_crear, batch_size=500)
-
-                    if novedades_iniciales:
-                        NovedadCierre.objects.bulk_create(
-                            [
-                                NovedadCierre(
-                                    cierre=cierre,
-                                    usuario=request.user,
-                                    **novedad,
-                                )
-                                for novedad in novedades_iniciales
-                            ],
-                            batch_size=500,
-                        )
-
-                    cierre.total_bs = total_bs + (cierre.fondo_caja_bs or Decimal("0.00"))
-                    cierre.total_usd = total_usd
-                    cierre.save(update_fields=["total_bs", "total_usd"])
-
-                    # El cuadre ya quedó registrado con éxito: se descarta el borrador compartido.
-                    BorradorCierre.objects.filter(
-                        caja=caja, fecha=hoy, turno=cierre.turno
-                    ).delete()
+                cierre = cerrar_sesion_caja(
+                    cierre_id=sesion.id,
+                    usuario=request.user,
+                    cierre_form=form,
+                    egresos_formset=egresos_formset,
+                    transacciones_formset=transacciones_formset,
+                    imagenes_formset=imagenes_formset,
+                    novedades_iniciales=novedades_iniciales,
+                )
 
                 messages.success(
                     request,
@@ -1603,82 +1653,88 @@ def cerrar_caja(request, caja_id, turno=None):
                     f"({cierre.get_turno_display()}).",
                 )
                 return redirect(
-                    "cuadre_caja:departamento_detalle", caja.departamento.slug
+                    "cuadre_caja:cierre_detalle", cierre_id=cierre.id
+                )
+            except SesionCerradaError as e:
+                messages.error(request, e.mensaje)
+                return redirect(
+                    "cuadre_caja:cierre_detalle", cierre_id=sesion.id
                 )
             except Exception as e:
                 # La transacción ya se revirtió por completo (rollback). El
-                # borrador se actualiza con lo enviado para que nada se pierda.
+                # avance se guarda en la sesión para que nada se pierda.
                 logger.exception(
-                    "Falló el guardado del cierre de %s (%s %s)",
+                    "Fall? el guardado del cierre de %s (%s %s)",
                     caja,
                     hoy,
-                    turno,
+                    turno_efectivo,
                 )
-                revision = _reconstruir_borrador_desde_post(
-                    caja, hoy, turno, request, datos_post
+                revision = _guardar_sesion_desde_post(
+                    caja, hoy, turno_efectivo, request, datos_post
                 )
-                borrador_actualizado = revision is not None
+                sesion_actualizada = revision is not None
                 if revision is not None:
-                    borrador_revision = revision
+                    sesion_revision = revision
                 messages.error(
-                    request, _mensaje_error_sistema(e, borrador_actualizado)
+                    request, _mensaje_error_sistema(e, sesion_actualizada)
                 )
         else:
-            # Error de validación: no se intentó escribir nada en la base de
-            # datos. Se conserva cada valor enviado y se detalla qué falló.
-            revision = _reconstruir_borrador_desde_post(
-                caja, hoy, turno, request, datos_post
+            # Error de validaci?n: se conserva cada valor enviado y se detalla
+            # qu? fall?.
+            revision = _guardar_sesion_desde_post(
+                caja, hoy, turno_efectivo, request, datos_post
             )
-            borrador_actualizado = revision is not None
+            sesion_actualizada = revision is not None
             if revision is not None:
-                borrador_revision = revision
+                sesion_revision = revision
             detalle_errores = _formatear_errores_cierre(
                 form,
                 egresos_formset,
                 transacciones_formset,
                 imagenes_formset,
-                borrador_actualizado,
+                sesion_actualizada,
             )
             messages.error(request, detalle_errores)
     else:
-        borrador = _borrador_vigente(caja, hoy, turno) if turno else None
         datos_iniciales = {}
-        # Filas del borrador agrupadas por método (múltiples por método)
+        # Filas de la sesión agrupadas por método (múltiples por método)
         metodo_filas = {}
-        if borrador:
-            borrador_revision = borrador.revision
-            novedades_iniciales = _normalizar_novedades(borrador.novedades)
-            movimientos_iniciales = _normalizar_movimientos(borrador.movimientos)
+        if sesion:
+            sesion_revision = sesion.revision
+            novedades_iniciales = _serializar_novedades(sesion)
+            movimientos_iniciales = _serializar_movimientos(sesion)
             datos_iniciales = {
-                "nombre_cajera": borrador.nombre_cajera,
-                "tasa": borrador.tasa or None,
-                "fondo_caja_bs": borrador.fondo_caja_bs or None,
-                "observaciones": borrador.observaciones,
+                "nombre_cajera": sesion.nombre_cajera,
+                "tasa": sesion.tasa or None,
+                "fondo_caja_bs": sesion.fondo_caja_bs or None,
+                "observaciones": sesion.observaciones,
             }
-            for t in borrador.transacciones.all():
+            for t in sesion.transacciones.all():
                 metodo_filas.setdefault(t.metodo_pago, []).append({
                     "banco": t.banco,
                     "monto": t.monto,
                     "ref": t.ref,
                     "notas": t.notas,
                 })
-            if borrador.usuario_id and borrador.usuario_id != request.user.id:
+            if sesion.usuario_id and sesion.usuario_id != request.user.id:
                 messages.warning(
                     request,
-                    f"Hay un borrador en curso de "
-                    f"{borrador.usuario.get_username()} para esta caja y turno. "
-                    f"Se continuará ese borrador compartido.",
+                    f"Hay una sesión en curso de "
+                    f"{sesion.usuario.get_username()} para esta caja y turno. "
+                    f"Se continuará esa sesión compartida.",
                 )
             else:
                 messages.info(
                     request,
-                    "Se restauró el borrador en curso. Se conserva 45 minutos "
-                    "sin actividad.",
+                    "Se recuperó la sesión en curso. Los cambios se guardan "
+                    "autom?ticamente mientras permanezca abierta.",
                 )
 
-        form = CierreCajaForm(caja=caja, turno=turno, initial=datos_iniciales)
+        form = CierreCajaForm(
+            caja=caja, turno=turno, initial=datos_iniciales, instance=sesion
+        )
         egresos_formset = EgresoCierreFormSet(
-            prefix="egresos", instance=CierreCaja()
+            prefix="egresos", instance=sesion or CierreCaja()
         )
         tarjetas_egreso, egresos_total_forms, egresos_initial_forms = (
             _tarjetas_egreso(
@@ -1686,16 +1742,16 @@ def cerrar_caja(request, caja_id, turno=None):
             )
         )
         imagenes_formset = ImagenCierreFormSet(
-            prefix="imagenes", instance=CierreCaja()
+            prefix="imagenes", instance=sesion or CierreCaja()
         )
 
         # Construir tarjetas con múltiples filas por método.
-        # Se usa índice global para los prefijos (transacciones-0, -1, -2...)
+        # Se usa ?ndice global para los prefijos (transacciones-0, -1, -2...)
         # de forma que el formset del POST los recoja todos sin conflictos.
         global_index = 0
         tarjetas_metodo = []
         for valor, etiqueta in MetodoPagoChoices.choices:
-            # Al menos 1 fila vacía por método (aunque no haya borrador)
+            # Al menos 1 fila vac?a por método (aunque no haya sesión)
             filas_datos = metodo_filas.pop(valor, [{}])
             forms_fila = []
             for datos in filas_datos:
@@ -1720,8 +1776,8 @@ def cerrar_caja(request, caja_id, turno=None):
                 "corregir": False,
             })
 
-        # Filas de un borrador con un método desconocido o vacío: no se
-        # descartan, se muestran aparte para que el usuario corrija el método.
+        # Filas con un método desconocido o vac?o: no se descartan, se muestran
+        # aparte para que el usuario corrija el método.
         filas_sin_metodo = [
             (metodo, datos)
             for metodo, filas_datos in metodo_filas.items()
@@ -1754,7 +1810,7 @@ def cerrar_caja(request, caja_id, turno=None):
         transacciones_total_forms = global_index
         transacciones_initial_forms = 0
 
-        # Formset vacío sólo para el management_form
+        # Formset vac?o s?lo para el management_form
         transacciones_formset = CierreTransaccionFormSet(
             prefix="transacciones",
             instance=CierreCaja(),
@@ -1771,8 +1827,8 @@ def cerrar_caja(request, caja_id, turno=None):
             if metodo in metodo_forms:
                 metodo_forms[metodo].append(f)
             elif _fila_transaccion_tiene_datos(f):
-                # Fila con datos pero con método inválido o vacío. Si no se
-                # muestra, el usuario perdería de vista lo que escribió.
+                # Fila con datos pero con método inv?lido o vac?o. Si no se
+                # muestra, el usuario perder?a de vista lo que escribi?.
                 sobrantes.append(f)
 
         tarjetas_metodo = [
@@ -1835,7 +1891,10 @@ def cerrar_caja(request, caja_id, turno=None):
             "metodos_etiquetas": {
                 valor: etiqueta for valor, etiqueta in MetodoPagoChoices.choices
             },
-            "borrador_revision": borrador_revision,
+            "sesion_revision": sesion_revision,
+            "sesion_estado": sesion.estado if sesion else "",
+            "sesion_id": sesion.id if sesion else None,
+            "borrador_revision": sesion_revision,
         },
     )
 
@@ -1971,19 +2030,23 @@ def _datos_cierre(cierre):
 @require_POST
 def cierre_cuadre_actualizar(request, cierre_id):
     """Actualiza el cuadre Sí/No. Solo lo pueden modificar admin y soporte."""
-    if not _es_admin_o_soporte(request.user):
-        messages.error(request, "Solo soporte o administrador pueden modificar el cuadre.")
-        return redirect("cuadre_caja:cierre_detalle", cierre_id=cierre_id)
-
-    cierre = get_object_or_404(CierreCaja, pk=cierre_id)
     cuadre = (request.POST.get("cuadre") or "").upper()
     if cuadre not in {"SI", "NO"}:
         messages.error(request, "Selecciona una opción válida para el cuadre.")
         return redirect("cuadre_caja:cierre_detalle", cierre_id=cierre_id)
 
-    cierre.cuadre_si_no = cuadre
-    cierre.save(update_fields=["cuadre_si_no"])
-    messages.success(request, "Cuadre actualizado correctamente.")
+    try:
+        marcar_cuadre(
+            cierre_id=cierre_id,
+            valor=cuadre,
+            usuario=request.user,
+            motivo=request.POST.get("motivo") or "Actualización de cuadre",
+        )
+        messages.success(request, "Cuadre actualizado correctamente.")
+    except CierreCaja.DoesNotExist:
+        get_object_or_404(CierreCaja, pk=cierre_id)
+    except CajaError as exc:
+        messages.error(request, exc.mensaje)
     return redirect("cuadre_caja:cierre_detalle", cierre_id=cierre_id)
 
 
@@ -2019,16 +2082,21 @@ def _errores_formset_ajuste(formset):
     return detalles
 
 
-def _registrar_nota_ajuste(cierre, user, formset):
-    """Anexa a las observaciones un resumen del ajuste realizado."""
+def _registrar_nota_ajuste(cierre, user, formset, motivo=""):
+    """Crea un registro AjusteSupervisora (append-only) por cada operación del ajuste.
+
+    También sigue anotando en las observaciones del cierre para mantener
+    compatibilidad con la vista de detalle que ya muestra ese campo.
+    """
     agregadas = len(formset.new_objects)
     quitadas = len(formset.deleted_objects)
-    editadas = 0
+    editadas_formas = []
 
     for form in formset.initial_forms:
         if form in formset.deleted_forms:
             continue
         hubo_cambio = False
+        campos_cambiados = []
         for nombre in (
             "metodo_pago",
             "banco",
@@ -2043,15 +2111,67 @@ def _registrar_nota_ajuste(cierre, user, formset):
             actual = form.cleaned_data.get(nombre)
             if str(inicial or "").strip() != str(actual or "").strip():
                 hubo_cambio = True
-                break
+                campos_cambiados.append(nombre)
         if hubo_cambio:
-            editadas += 1
+            editadas_formas.append((form.instance, campos_cambiados))
+
+    editadas = len(editadas_formas)
 
     if not (agregadas or editadas or quitadas):
         return
 
     ahora = timezone.localtime(timezone.now()).strftime("%d/%m/%Y %H:%M")
-    usuario = user.get_full_name() or user.get_username()
+    usuario_nombre = user.get_full_name() or user.get_username()
+    motivo_texto = (motivo or "").strip() or "Sin motivo indicado"
+
+    # ── Registros append-only en AjusteSupervisora ──────────────────────────
+    registros_audit = []
+
+    for obj in formset.new_objects:
+        registros_audit.append(
+            AjusteSupervisora(
+                cierre=cierre,
+                usuario=user,
+                tipo=TipoAjusteChoices.AGREGAR,
+                motivo=motivo_texto,
+                detalle=(
+                    f"Método: {obj.metodo_pago} | Banco: {obj.banco} | "
+                    f"Monto: {obj.monto} | Ref: {obj.ref}"
+                ),
+            )
+        )
+
+    for instancia, campos in editadas_formas:
+        registros_audit.append(
+            AjusteSupervisora(
+                cierre=cierre,
+                usuario=user,
+                tipo=TipoAjusteChoices.EDITAR,
+                motivo=motivo_texto,
+                detalle=(
+                    f"Transacción #{instancia.pk} | Campos modificados: {', '.join(campos)}"
+                ),
+            )
+        )
+
+    for obj in formset.deleted_objects:
+        registros_audit.append(
+            AjusteSupervisora(
+                cierre=cierre,
+                usuario=user,
+                tipo=TipoAjusteChoices.ELIMINAR,
+                motivo=motivo_texto,
+                detalle=(
+                    f"Método: {obj.metodo_pago} | Banco: {obj.banco} | "
+                    f"Monto: {obj.monto} | Ref: {obj.ref}"
+                ),
+            )
+        )
+
+    if registros_audit:
+        AjusteSupervisora.objects.bulk_create(registros_audit)
+
+    # ── Nota en observaciones (compatibilidad) ───────────────────────────────
     partes = []
     if agregadas:
         partes.append(f"{agregadas} agregada(s)")
@@ -2060,7 +2180,10 @@ def _registrar_nota_ajuste(cierre, user, formset):
     if quitadas:
         partes.append(f"{quitadas} quitada(s)")
 
-    nota = f"[AJUSTE {ahora}] {usuario}: " + ", ".join(partes) + "."
+    nota = (
+        f"[AJUSTE {ahora}] {usuario_nombre}: " + ", ".join(partes)
+        + f" — Motivo: {motivo_texto}."
+    )
     observaciones = (cierre.observaciones or "").strip()
     cierre.observaciones = (
         f"{observaciones}\n{nota}" if observaciones else nota
@@ -2175,36 +2298,52 @@ def _tarjetas_transacciones_ajuste(formset):
 @supervisor_required
 @never_cache
 def cierre_ajustar(request, cierre_id):
-    """Ajusta las transacciones de un cierre: agregar, editar o quitar."""
+    """Ajusta las transacciones de un cierre: agregar, editar o quitar.
+
+    Requiere un motivo escrito por el supervisor en cada ajuste. Los ajustes
+    se registran en AjusteSupervisora (append-only) para trazabilidad completa.
+    Los cierres con cuadre_si_no == 'SI' solo admiten ajustes de admin/soporte.
+    """
     cierre = _obtener_cierre_completo(cierre_id)
     puede_confirmar = _es_admin_o_soporte(request.user)
     form_kwargs = {"puede_confirmar": puede_confirmar}
     errores_ajuste = []
 
+    # Cierres aprobados: solo admin/soporte pueden seguir ajustando.
+    cierre_aprobado = cierre.cuadre_si_no == "SI"
+    if cierre_aprobado and not puede_confirmar:
+        messages.error(
+            request,
+            "Este cierre ya fue aprobado (cuadre = Sí). Solo admin o soporte pueden ajustarlo.",
+        )
+        return redirect("cuadre_caja:cierre_detalle", cierre_id=cierre.id)
+
     if request.method == "POST":
+        motivo_form = AjusteMotivoForm(request.POST)
         formset = CierreTransaccionAjusteFormSet(
             request.POST,
             instance=cierre,
             prefix="transacciones",
             form_kwargs=form_kwargs,
         )
-        if formset.is_valid():
+        motivo_valido = motivo_form.is_valid()
+        if formset.is_valid() and motivo_valido:
+            motivo = motivo_form.cleaned_data["motivo"]
             try:
-                with transaction.atomic():
-                    eliminadas = [
-                        form.instance
-                        for form in formset.deleted_forms
-                        if form.instance and form.instance.pk
-                    ]
-                    formset.save()
-                    _registrar_novedades_eliminadas(cierre, request.user, eliminadas)
-                    _recalcular_totales_cierre(cierre)
-                    _registrar_nota_ajuste(cierre, request.user, formset)
+                aplicar_ajuste_cierre(
+                    cierre_id=cierre.id,
+                    usuario=request.user,
+                    motivo=motivo,
+                    formset=formset,
+                )
                 messages.success(
                     request,
                     "Transacciones ajustadas correctamente. Los totales del cierre se recalcularon.",
                 )
                 return redirect("cuadre_caja:cierre_ajustar", cierre_id=cierre.id)
+            except CajaError as exc:
+                errores_ajuste = [exc.mensaje]
+                messages.error(request, exc.mensaje)
             except Exception as exc:
                 logger.exception("Falló el ajuste del cierre %s", cierre_id)
                 detalle = str(exc) or exc.__class__.__name__
@@ -2214,7 +2353,10 @@ def cierre_ajustar(request, cierre_id):
                     "No se pudo guardar el ajuste. Detalle: " + detalle,
                 )
         else:
-            errores_ajuste = _errores_formset_ajuste(formset)
+            if not motivo_valido:
+                errores_ajuste = ["El motivo del ajuste es obligatorio."]
+            else:
+                errores_ajuste = _errores_formset_ajuste(formset)
             detalle = " | ".join(errores_ajuste) if errores_ajuste else "Errores desconocidos en el formulario."
             messages.error(
                 request,
@@ -2223,18 +2365,24 @@ def cierre_ajustar(request, cierre_id):
         # Se recarga para mostrar los datos vigentes junto a los errores.
         cierre = _obtener_cierre_completo(cierre_id)
     else:
+        motivo_form = AjusteMotivoForm()
         formset = CierreTransaccionAjusteFormSet(
             instance=cierre,
             prefix="transacciones",
             form_kwargs=form_kwargs,
         )
 
+    # Historial de ajustes de este cierre (append-only)
+    ajustes_previos = AjusteSupervisora.objects.filter(cierre=cierre).select_related("usuario")
+
     tarjetas, transacciones_total_forms = _tarjetas_transacciones_ajuste(formset)
     contexto = _datos_cierre(cierre)
     contexto.update(
         {
             "formset": formset,
+            "motivo_form": motivo_form,
             "puede_confirmar": puede_confirmar,
+            "cierre_aprobado": cierre_aprobado,
             "tarjetas_metodo": tarjetas,
             "transacciones_total_forms": transacciones_total_forms,
             "transacciones_initial_forms": formset.initial_form_count(),
@@ -2243,6 +2391,7 @@ def cierre_ajustar(request, cierre_id):
             "bancos_choices": BANCOS_CHOICES,
             "puede_eliminar_transacciones": True,
             "errores_ajuste": errores_ajuste,
+            "ajustes_previos": ajustes_previos,
         }
     )
     return render(request, "cuadre_caja/cierre_ajustar.html", contexto)
@@ -2254,7 +2403,9 @@ def historial(request):
     form = CierreHistorialFiltroForm(request.GET or None)
     cierres = CierreCaja.objects.select_related(
         "caja__departamento", "usuario"
-    ).prefetch_related("egresos").order_by("-fecha", "-fecha_registro")
+    ).filter(estado=EstadoSesionChoices.CERRADA).prefetch_related("egresos").order_by(
+        "-fecha", "-fecha_registro"
+    )
 
     if form.is_valid():
         departamento = form.cleaned_data.get("departamento")
@@ -2413,13 +2564,51 @@ def novedades(request):
 @supervisor_required
 @require_POST
 def cierre_eliminar(request, cierre_id):
-    """Elimina un cierre de caja específico y sus datos relacionados."""
+    """Elimina un cierre de caja específico y sus datos relacionados.
+
+    No se puede eliminar un cierre que ya fue aprobado (cuadre_si_no == 'SI').
+    Solo admin/soporte pueden eliminar cierres en estado 'NO'.
+    Un cierre con ajustes de auditoría registrados tampoco puede eliminarse
+    para preservar la trazabilidad.
+    """
     cierre = get_object_or_404(
         CierreCaja.objects.select_related("caja__departamento"),
         pk=cierre_id,
     )
     descripcion = f"Cierre de {cierre.caja.nombre} ({cierre.get_turno_display()}) del {cierre.fecha.strftime('%d/%m/%Y')}"
-    cierre.delete()
+
+    # Bloqueo 1: Cierres aprobados no se pueden eliminar (integridad del registro).
+    if cierre.cuadre_si_no == "SI":
+        messages.error(
+            request,
+            f"{descripcion} ya fue aprobado y no puede eliminarse. "
+            "Contacta a soporte si hay un error.",
+        )
+        next_url = request.POST.get("next") or request.META.get("HTTP_REFERER")
+        return redirect(next_url or "cuadre_caja:historial")
+
+    # Bloqueo 2: Si tiene ajustes de auditoría, ya tiene trazabilidad; solo admin/soporte borran.
+    tiene_ajustes = AjusteSupervisora.objects.filter(cierre=cierre).exists()
+    if tiene_ajustes and not _es_admin_o_soporte(request.user):
+        messages.error(
+            request,
+            f"{descripcion} tiene ajustes de auditoría registrados y no puede eliminarse "
+            "por un supervisor. Solo admin o soporte pueden hacerlo.",
+        )
+        next_url = request.POST.get("next") or request.META.get("HTTP_REFERER")
+        return redirect(next_url or "cuadre_caja:historial")
+
+    try:
+        cierre.delete()
+    except ProtectedError:
+        messages.error(
+            request,
+            f"{descripcion} tiene ajustes de auditoría protegidos y no puede "
+            "eliminarse sin perder trazabilidad.",
+        )
+        next_url = request.POST.get("next") or request.META.get("HTTP_REFERER")
+        return redirect(next_url or "cuadre_caja:historial")
+
     messages.success(request, f"{descripcion} ha sido eliminado exitosamente.")
 
     next_url = request.POST.get("next") or request.META.get("HTTP_REFERER")
@@ -2512,7 +2701,8 @@ def reportes(request):
     fecha_inicial = hoy
     if not request.GET:
         ultima_fecha = (
-            CierreCaja.objects.order_by("-fecha")
+            CierreCaja.objects.filter(estado=EstadoSesionChoices.CERRADA)
+            .order_by("-fecha")
             .values_list("fecha", flat=True)
             .first()
         )
@@ -2541,7 +2731,11 @@ def reportes(request):
 
     cierres = CierreCaja.objects.select_related(
         "caja__departamento"
-    ).filter(fecha__gte=fecha_inicio, fecha__lte=fecha_fin)
+    ).filter(
+        fecha__gte=fecha_inicio,
+        fecha__lte=fecha_fin,
+        estado=EstadoSesionChoices.CERRADA,
+    )
 
     if departamento:
         cierres = cierres.filter(caja__departamento=departamento)
@@ -2813,15 +3007,14 @@ def reportes(request):
 
 @supervisor_required
 def dinero_cajas(request):
-    """Dinero total en las cajas el día de hoy, en formato JSON.
+    """Dinero total en las cajas el d?a de hoy, en formato JSON.
 
-    Suma los cierres ya registrados de hoy más los borradores que siguen
-    activos (vigencia de 45 minutos). Se consulta desde el botón del reporte
-    al hacer clic, de modo que los números estén siempre al día.
+    Incluye las sesiones cerradas y las que siguen abiertas (en curso), de
+    modo que el bot?n del reporte siempre muestre el dinero real.
     """
     hoy = timezone.localdate()
 
-    cierres = list(
+    sesiones = list(
         CierreCaja.objects.select_related("caja__departamento")
         .filter(fecha=hoy)
         .prefetch_related("egresos")
@@ -2832,70 +3025,43 @@ def dinero_cajas(request):
             "turno",
         )
     )
+    cierres = [s for s in sesiones if s.esta_cerrada]
+    abiertas = [s for s in sesiones if s.esta_abierta]
 
-    # Borradores activos de hoy. El borrador de un turno ya cerrado no suma:
-    # el cierre lo reemplaza.
-    turnos_cerrados = {(cierre.caja_id, cierre.turno) for cierre in cierres}
-    limite_borradores = timezone.now() - BORRADOR_VIGENCIA
-    borradores = [
-        borrador
-        for borrador in BorradorCierre.objects.select_related(
-            "caja__departamento", "usuario"
-        )
-        .filter(
-            fecha=hoy,
-            actualizado_en__gte=limite_borradores,
-            caja__activo=True,
-        )
-        .prefetch_related("transacciones")
-        .order_by(
-            "caja__departamento__orden",
-            "caja__departamento__nombre",
-            "caja__numero",
-            "turno",
-        )
-        if (borrador.caja_id, borrador.turno) not in turnos_cerrados
+    filas = [
+        {
+            "departamento": cierre.caja.departamento.nombre,
+            "caja": cierre.caja.nombre,
+            "turno": cierre.turno,
+            "estado": "cerrada",
+            "bs": float(cierre.total_bs),
+            "usd": float(cierre.total_usd),
+            "equiv": float(cierre.total_equivalente_bs),
+        }
+        for cierre in cierres
     ]
-
-    filas = []
-    for cierre in cierres:
-        filas.append(
-            {
-                "departamento": cierre.caja.departamento.nombre,
-                "caja": cierre.caja.nombre,
-                "turno": cierre.turno,
-                "estado": "cerrada",
-                "bs": float(cierre.total_bs),
-                "usd": float(cierre.total_usd),
-                "equiv": float(cierre.total_equivalente_bs),
-            }
-        )
-    for borrador in borradores:
-        filas.append(
-            {
-                "departamento": borrador.caja.departamento.nombre,
-                "caja": borrador.caja.nombre,
-                "turno": borrador.turno,
-                "estado": "borrador",
-                "bs": float(borrador.total_bs),
-                "usd": float(borrador.total_usd),
-                "equiv": float(borrador.total_equivalente_bs),
-            }
-        )
+    filas.extend(
+        {
+            "departamento": sesion.caja.departamento.nombre,
+            "caja": sesion.caja.nombre,
+            "turno": sesion.turno,
+            "estado": "en_curso",
+            "bs": float(sesion.total_bs),
+            "usd": float(sesion.total_usd),
+            "equiv": float(sesion.total_equivalente_bs),
+        }
+        for sesion in abiertas
+    )
 
     cerradas_bs = sum((cierre.total_bs for cierre in cierres), Decimal("0.00"))
     cerradas_usd = sum((cierre.total_usd for cierre in cierres), Decimal("0.00"))
     cerradas_equiv = sum(
         (cierre.total_equivalente_bs for cierre in cierres), Decimal("0.00")
     )
-    borradores_bs = sum(
-        (borrador.total_bs for borrador in borradores), Decimal("0.00")
-    )
-    borradores_usd = sum(
-        (borrador.total_usd for borrador in borradores), Decimal("0.00")
-    )
-    borradores_equiv = sum(
-        (borrador.total_equivalente_bs for borrador in borradores), Decimal("0.00")
+    abiertas_bs = sum((sesion.total_bs for sesion in abiertas), Decimal("0.00"))
+    abiertas_usd = sum((sesion.total_usd for sesion in abiertas), Decimal("0.00"))
+    abiertas_equiv = sum(
+        (sesion.total_equivalente_bs for sesion in abiertas), Decimal("0.00")
     )
 
     return JsonResponse(
@@ -2908,13 +3074,20 @@ def dinero_cajas(request):
                 "usd": float(cerradas_usd),
                 "equiv": float(cerradas_equiv),
             },
-            "borradores": {
-                "cantidad": len(borradores),
-                "bs": float(borradores_bs),
-                "usd": float(borradores_usd),
-                "equiv": float(borradores_equiv),
+            "abiertas": {
+                "cantidad": len(abiertas),
+                "bs": float(abiertas_bs),
+                "usd": float(abiertas_usd),
+                "equiv": float(abiertas_equiv),
             },
-            "total_equiv": float(cerradas_equiv + borradores_equiv),
+            # Alias de compatibilidad con la plantilla anterior.
+            "borradores": {
+                "cantidad": len(abiertas),
+                "bs": float(abiertas_bs),
+                "usd": float(abiertas_usd),
+                "equiv": float(abiertas_equiv),
+            },
+            "total_equiv": float(cerradas_equiv + abiertas_equiv),
             "cajas": filas,
         }
     )
@@ -2931,7 +3104,9 @@ def reporte_dia(request, fecha_str):
 
     cierres = CierreCaja.objects.select_related(
         "caja__departamento", "usuario"
-    ).filter(fecha=fecha).order_by("turno", "caja__numero")
+    ).filter(
+        fecha=fecha, estado=EstadoSesionChoices.CERRADA
+    ).order_by("turno", "caja__numero")
 
     totales_turno = cierres.values("turno").annotate(
         total_bs=Sum("total_bs"),
@@ -2974,7 +3149,11 @@ def reporte_semanal(request):
 
     cierres = CierreCaja.objects.select_related(
         "caja__departamento", "usuario"
-    ).filter(fecha__gte=lunes, fecha__lte=domingo).order_by("fecha", "turno")
+    ).filter(
+        fecha__gte=lunes,
+        fecha__lte=domingo,
+        estado=EstadoSesionChoices.CERRADA,
+    ).order_by("fecha", "turno")
 
     totales_turno = cierres.values("turno", "fecha").annotate(
         total_bs=Sum("total_bs"),
@@ -3016,7 +3195,11 @@ def reporte_mensual(request):
 
     cierres = CierreCaja.objects.select_related(
         "caja__departamento", "usuario"
-    ).filter(fecha__gte=primer_dia, fecha__lte=ultimo_dia).order_by("fecha", "turno")
+    ).filter(
+        fecha__gte=primer_dia,
+        fecha__lte=ultimo_dia,
+        estado=EstadoSesionChoices.CERRADA,
+    ).order_by("fecha", "turno")
 
     totales_turno = cierres.values("turno", "fecha").annotate(
         total_bs=Sum("total_bs"),
@@ -3056,7 +3239,11 @@ def reporte_anual(request):
 
     cierres = CierreCaja.objects.select_related(
         "caja__departamento", "usuario"
-    ).filter(fecha__gte=primer_dia, fecha__lte=ultimo_dia).order_by("fecha", "turno")
+    ).filter(
+        fecha__gte=primer_dia,
+        fecha__lte=ultimo_dia,
+        estado=EstadoSesionChoices.CERRADA,
+    ).order_by("fecha", "turno")
 
     totales_turno = cierres.values("turno", "fecha").annotate(
         total_bs=Sum("total_bs"),

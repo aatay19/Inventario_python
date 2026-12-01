@@ -5,7 +5,7 @@
 {% block extra_css %}
 <style>
     /* Badge de status en la tabla de turnos */
-    .badge-borrador {
+    .badge-abierta {
         background-color: #fef3c7;
         color: #92400e;
         border: 1px solid #fcd34d;
@@ -15,8 +15,8 @@
         color: #065f46;
         border: 1px solid #6ee7b7;
     }
-    /* Fila de borrador resaltada sutilmente */
-    .fila-borrador td {
+    /* Fila de sesión en curso resaltada sutilmente */
+    .fila-abierta td {
         background-color: #fffbeb;
     }
 </style>
@@ -123,16 +123,16 @@
                             </thead>
                             <tbody>
                                 {# --- Fila AM --- #}
-                                <tr class="js-fila-turno {% if not item.cierres_hoy.AM and item.borradores.AM %}fila-borrador{% endif %}" data-turno="AM">
+                                <tr class="js-fila-turno {% if not item.cierres_hoy.AM and item.sesiones_abiertas.AM %}fila-abierta{% endif %}" data-turno="AM">
                                     <td><span class="badge bg-light text-secondary border">AM</span></td>
                                     <td>
                                         {% if item.cierres_hoy.AM %}
                                         <span class="badge badge-cerrado js-status-badge" data-turno="AM">
                                             <i class="bi bi-check2-circle me-1"></i>Cerrado
                                         </span>
-                                        {% elif item.borradores.AM %}
-                                        <span class="badge badge-borrador js-status-badge" data-turno="AM">
-                                            <i class="bi bi-pencil-square me-1"></i>Borrador
+                                        {% elif item.sesiones_abiertas.AM %}
+                                        <span class="badge badge-abierta js-status-badge" data-turno="AM">
+                                            <i class="bi bi-pencil-square me-1"></i>En curso
                                         </span>
                                         {% else %}
                                         <span class="badge bg-light text-muted border js-status-badge" data-turno="AM">
@@ -143,34 +143,34 @@
                                     {% if not ocultar_totales %}
                                     <td class="text-end js-turno" data-turno="AM" data-campo="bs">
                                         {% if item.cierres_hoy.AM %}{{ item.cierres_hoy.AM.total_bs|floatformat:2 }}
-                                        {% elif item.borradores.AM %}<span class="text-warning-emphasis js-borrador-bs" data-turno="AM">{{ item.borradores.AM.total_bs|default:"0.00" }}</span>
+                                        {% elif item.sesiones_abiertas.AM %}<span class="text-warning-emphasis js-abierta-bs" data-turno="AM">{{ item.sesiones_abiertas.AM.total_bs|default:"0.00" }}</span>
                                         {% else %}&mdash;{% endif %}
                                     </td>
                                     <td class="text-end js-turno" data-turno="AM" data-campo="usd">
                                         {% if item.cierres_hoy.AM %}{{ item.cierres_hoy.AM.total_usd|floatformat:2 }}
-                                        {% elif item.borradores.AM %}<span class="text-warning-emphasis js-borrador-usd" data-turno="AM">{{ item.borradores.AM.total_usd|default:"0.00" }}</span>
+                                        {% elif item.sesiones_abiertas.AM %}<span class="text-warning-emphasis js-abierta-usd" data-turno="AM">{{ item.sesiones_abiertas.AM.total_usd|default:"0.00" }}</span>
                                         {% else %}&mdash;{% endif %}
                                     </td>
                                     {% if cuadre_es_supervisor %}
                                     <td class="text-end fw-semibold js-turno" data-turno="AM" data-campo="equiv">
                                         {% if item.cierres_hoy.AM %}{{ item.cierres_hoy.AM.total_equivalente_bs|floatformat:2 }}
-                                        {% elif item.borradores.AM %}<span class="text-warning-emphasis js-borrador-equiv" data-turno="AM">{{ item.borradores.AM.total_equivalente_bs|default:"0.00" }}</span>
+                                        {% elif item.sesiones_abiertas.AM %}<span class="text-warning-emphasis js-abierta-equiv" data-turno="AM">{{ item.sesiones_abiertas.AM.total_equivalente_bs|default:"0.00" }}</span>
                                         {% else %}&mdash;{% endif %}
                                     </td>
                                     {% endif %}
                                     {% endif %}
                                 </tr>
                                 {# --- Fila PM --- #}
-                                <tr class="js-fila-turno {% if not item.cierres_hoy.PM and item.borradores.PM %}fila-borrador{% endif %}" data-turno="PM">
+                                <tr class="js-fila-turno {% if not item.cierres_hoy.PM and item.sesiones_abiertas.PM %}fila-abierta{% endif %}" data-turno="PM">
                                     <td><span class="badge bg-light text-secondary border">PM</span></td>
                                     <td>
                                         {% if item.cierres_hoy.PM %}
                                         <span class="badge badge-cerrado js-status-badge" data-turno="PM">
                                             <i class="bi bi-check2-circle me-1"></i>Cerrado
                                         </span>
-                                        {% elif item.borradores.PM %}
-                                        <span class="badge badge-borrador js-status-badge" data-turno="PM">
-                                            <i class="bi bi-pencil-square me-1"></i>Borrador
+                                        {% elif item.sesiones_abiertas.PM %}
+                                        <span class="badge badge-abierta js-status-badge" data-turno="PM">
+                                            <i class="bi bi-pencil-square me-1"></i>En curso
                                         </span>
                                         {% else %}
                                         <span class="badge bg-light text-muted border js-status-badge" data-turno="PM">
@@ -181,18 +181,18 @@
                                     {% if not ocultar_totales %}
                                     <td class="text-end js-turno" data-turno="PM" data-campo="bs">
                                         {% if item.cierres_hoy.PM %}{{ item.cierres_hoy.PM.total_bs|floatformat:2 }}
-                                        {% elif item.borradores.PM %}<span class="text-warning-emphasis js-borrador-bs" data-turno="PM">{{ item.borradores.PM.total_bs|default:"0.00" }}</span>
+                                        {% elif item.sesiones_abiertas.PM %}<span class="text-warning-emphasis js-abierta-bs" data-turno="PM">{{ item.sesiones_abiertas.PM.total_bs|default:"0.00" }}</span>
                                         {% else %}&mdash;{% endif %}
                                     </td>
                                     <td class="text-end js-turno" data-turno="PM" data-campo="usd">
                                         {% if item.cierres_hoy.PM %}{{ item.cierres_hoy.PM.total_usd|floatformat:2 }}
-                                        {% elif item.borradores.PM %}<span class="text-warning-emphasis js-borrador-usd" data-turno="PM">{{ item.borradores.PM.total_usd|default:"0.00" }}</span>
+                                        {% elif item.sesiones_abiertas.PM %}<span class="text-warning-emphasis js-abierta-usd" data-turno="PM">{{ item.sesiones_abiertas.PM.total_usd|default:"0.00" }}</span>
                                         {% else %}&mdash;{% endif %}
                                     </td>
                                     {% if cuadre_es_supervisor %}
                                     <td class="text-end fw-semibold js-turno" data-turno="PM" data-campo="equiv">
                                         {% if item.cierres_hoy.PM %}{{ item.cierres_hoy.PM.total_equivalente_bs|floatformat:2 }}
-                                        {% elif item.borradores.PM %}<span class="text-warning-emphasis js-borrador-equiv" data-turno="PM">{{ item.borradores.PM.total_equivalente_bs|default:"0.00" }}</span>
+                                        {% elif item.sesiones_abiertas.PM %}<span class="text-warning-emphasis js-abierta-equiv" data-turno="PM">{{ item.sesiones_abiertas.PM.total_equivalente_bs|default:"0.00" }}</span>
                                         {% else %}&mdash;{% endif %}
                                     </td>
                                     {% endif %}
@@ -292,9 +292,9 @@
             });
         }
 
-        function actualizarTurno(card, turno, datosCierre, datosBorrador) {
+        function actualizarTurno(card, turno, datosCierre, datosAbierta) {
             const registrado = !!(datosCierre && datosCierre.registrado);
-            const tieneBorrador = !!datosBorrador;
+            const tieneAbierta = !!datosAbierta;
             const cajera = registrado ? (datosCierre.cajera || '') : '';
 
             // Badges de turno (AM cerrado / AM pendiente en la cabecera de la card)
@@ -311,28 +311,28 @@
                 if (registrado) {
                     statusBadge.className = 'badge badge-cerrado js-status-badge';
                     statusBadge.innerHTML = '<i class="bi bi-check2-circle me-1"></i>Cerrado';
-                } else if (tieneBorrador) {
-                    statusBadge.className = 'badge badge-borrador js-status-badge';
-                    statusBadge.innerHTML = '<i class="bi bi-pencil-square me-1"></i>Borrador';
+                } else if (tieneAbierta) {
+                    statusBadge.className = 'badge badge-abierta js-status-badge';
+                    statusBadge.innerHTML = '<i class="bi bi-pencil-square me-1"></i>En curso';
                 } else {
                     statusBadge.className = 'badge bg-light text-muted border js-status-badge';
                     statusBadge.innerHTML = '<i class="bi bi-dash me-1"></i>Pendiente';
                 }
             }
 
-            // Fila de la tabla: resaltar si es borrador
+            // Fila de la tabla: resaltar si está en curso
             const fila = card.querySelector('.js-fila-turno[data-turno="' + turno + '"]');
-            if (fila) fila.classList.toggle('fila-borrador', !registrado && tieneBorrador);
+            if (fila) fila.classList.toggle('fila-abierta', !registrado && tieneAbierta);
 
             // Celdas de monto en la tabla (js-turno): cierre cerrado
             card.querySelectorAll('.js-turno').forEach(function (celda) {
                 if (celda.dataset.turno !== turno) return;
                 if (registrado) {
                     celda.textContent = formatearMonto(valorTotal(datosCierre, celda.dataset.campo));
-                } else if (!tieneBorrador) {
+                } else if (!tieneAbierta) {
                     celda.textContent = '\u2014';
                 }
-                // Si hay borrador, los spans js-borrador-* dentro de la celda se actualizan abajo
+                // Si hay sesión en curso, los spans js-abierta-* se actualizan abajo
             });
 
             // Botón de cuadre (deshabilitar si ya está cerrado)
@@ -345,14 +345,14 @@
             }
         }
 
-        function actualizarBorrador(card, turno, datos) {
+        function actualizarAbierta(card, turno, datos) {
             if (!datos) return;
             // Actualiza los spans js-borrador-* dentro de la fila correspondiente
             const fila = card.querySelector('.js-fila-turno[data-turno="' + turno + '"]');
             if (!fila) return;
-            const bsEl = fila.querySelector('.js-borrador-bs[data-turno="' + turno + '"]');
-            const usdEl = fila.querySelector('.js-borrador-usd[data-turno="' + turno + '"]');
-            const equivEl = fila.querySelector('.js-borrador-equiv[data-turno="' + turno + '"]');
+            const bsEl = fila.querySelector('.js-abierta-bs[data-turno="' + turno + '"]');
+            const usdEl = fila.querySelector('.js-abierta-usd[data-turno="' + turno + '"]');
+            const equivEl = fila.querySelector('.js-abierta-equiv[data-turno="' + turno + '"]');
             if (bsEl) bsEl.textContent = formatearMonto(datos.total_bs);
             if (usdEl) usdEl.textContent = formatearMonto(datos.total_usd);
             if (equivEl) equivEl.textContent = formatearMonto(datos.total_equivalente_bs);
@@ -369,8 +369,8 @@
                 if (!datos) return;
 
                 ['AM', 'PM'].forEach(function (turno) {
-                    actualizarTurno(card, turno, datos.turnos[turno], datos.borradores[turno]);
-                    actualizarBorrador(card, turno, datos.borradores[turno]);
+                    actualizarTurno(card, turno, datos.turnos[turno], datos.abiertas[turno]);
+                    actualizarAbierta(card, turno, datos.abiertas[turno]);
                 });
 
                 // Total caja (tfoot) — se actualiza siempre

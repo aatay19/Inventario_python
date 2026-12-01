@@ -29,13 +29,13 @@ urlpatterns = [
     ),
     path(
         "caja/<int:caja_id>/borrador/<str:turno>/",
-        views.borrador_guardar,
-        name="borrador_guardar",
+        views.sesion_guardar,
+        name="sesion_guardar",
     ),
     path(
         "caja/<int:caja_id>/borrador/<str:turno>/estado/",
-        views.borrador_estado,
-        name="borrador_estado",
+        views.sesion_estado,
+        name="sesion_estado",
     ),
     path(
         "departamento/<slug:slug>/estado/",
