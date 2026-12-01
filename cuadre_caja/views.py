@@ -1600,8 +1600,6 @@ def cerrar_caja(request, caja_id, turno=None):
         # Las filas del formset se renumeran antes de validar para que ninguna
         # transacción se pierda si el navegador env?a prefijos inconsistentes.
         datos_post = _normalizar_transacciones_post(request.POST)
-        if not es_supervisor_o_superior(request.user):
-            datos_post = _proteger_notas_pago_movil(datos_post)
         novedades_iniciales = _novedades_desde_post(datos_post)
         form = CierreCajaForm(
             datos_post, caja=caja, turno=turno, instance=sesion

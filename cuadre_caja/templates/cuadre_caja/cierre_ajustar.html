@@ -282,6 +282,16 @@
                 </tr>
             </template>
 
+            <template id="plantilla-notas-banco">
+                <select name="transacciones-__prefix__-notas" class="form-select form-select-sm">
+                    <option value="SI" selected>Sí</option>
+                    <option value="01">01</option>
+                    <option value="02">02</option>
+                    <option value="03">03</option>
+                    <option value="04">04</option>
+                </select>
+            </template>
+
             <div class="row g-4">
                 <div class="col-12 col-md-6">
                     <div class="card cc-card h-100">
@@ -803,6 +813,16 @@
                     .replace(/__prefix__/g, indice)
                     .replace(/__metodo__/g, metodo);
                 cuerpo.insertAdjacentHTML('beforeend', fila);
+                if (metodo === 'PAGO_MOVIL' || metodo === 'TRANSFERENCIA') {
+                    const plantillaNotas = document.getElementById('plantilla-notas-banco');
+                    const filaNueva = cuerpo.lastElementChild;
+                    const campoNotas = filaNueva ? filaNueva.querySelector('[name$="-notas"]') : null;
+                    if (plantillaNotas && campoNotas) {
+                        const temp = document.createElement('div');
+                        temp.innerHTML = plantillaNotas.innerHTML.replace(/__prefix__/g, indice).trim();
+                        if (temp.firstElementChild) campoNotas.replaceWith(temp.firstElementChild);
+                    }
+                }
                 totalForms.value = indice + 1;
                 recalcular();
             });

@@ -679,6 +679,18 @@ class EgresoGeneralForm(forms.ModelForm):
         return ref
 
 
+NOTAS_BANCO_CHOICES = [
+    ("SI", "Sí"),
+    ("01", "01"),
+    ("02", "02"),
+    ("03", "03"),
+    ("04", "04"),
+]
+METODOS_NOTA_BANCO = frozenset(
+    {MetodoPagoChoices.PAGO_MOVIL.value, MetodoPagoChoices.TRANSFERENCIA.value}
+)
+
+
 class CierreTransaccionForm(forms.ModelForm):
     """Fila de transacción (banco, monto, referencia y notas) dentro del cierre."""
 
@@ -760,7 +772,7 @@ class CierreTransaccionForm(forms.ModelForm):
         metodo = (
             self.data.get(self.add_prefix("metodo_pago"))
             if self.is_bound
-            else self.initial.get("metodo_pago")
+            else (self.initial.get("metodo_pago") or getattr(self.instance, "metodo_pago", ""))
         )
         metodo = (metodo or "").strip()
         if metodo and metodo not in METODOS_PAGO_VALIDOS:
@@ -768,6 +780,37 @@ class CierreTransaccionForm(forms.ModelForm):
                 *self.fields["metodo_pago"].choices,
                 (metodo, metodo),
             ]
+
+        if metodo in METODOS_NOTA_BANCO:
+            nota_actual = (
+                self.data.get(self.add_prefix("notas"))
+                if self.is_bound
+                else (self.initial.get("notas") or getattr(self.instance, "notas", ""))
+            )
+            nota_actual = (nota_actual or "").strip()
+            choices_notas = list(NOTAS_BANCO_CHOICES)
+            if nota_actual and nota_actual not in dict(choices_notas):
+                choices_notas.append((nota_actual, nota_actual))
+            self.fields["notas"] = forms.ChoiceField(
+                label="Notas",
+                required=False,
+                choices=choices_notas,
+                initial="SI",
+                widget=forms.Select(attrs={"class": "form-select form-select-sm"}),
+            )
+            if not self.is_bound and not nota_actual:
+                self.initial["notas"] = "SI"
+
+    def _metodo_actual(self):
+        if self.is_bound:
+            return (self.data.get(self.add_prefix("metodo_pago")) or "").strip()
+        return (self.initial.get("metodo_pago") or getattr(self.instance, "metodo_pago", "") or "").strip()
+
+    def _notas_significativas(self, metodo, notas):
+        notas = (notas or "").strip()
+        if metodo in METODOS_NOTA_BANCO and notas in ("", "SI"):
+            return ""
+        return notas
 
     def clean_metodo_pago(self):
         metodo = (self.cleaned_data.get("metodo_pago") or "").strip()
@@ -788,10 +831,14 @@ class CierreTransaccionForm(forms.ModelForm):
         """
         if not self.is_bound:
             return False
-        return any(
-            (self.data.get(self.add_prefix(campo)) or "").strip()
-            for campo in self.CAMPOS_DATOS
-        )
+        metodo = self._metodo_actual()
+        for campo in self.CAMPOS_DATOS:
+            valor = (self.data.get(self.add_prefix(campo)) or "").strip()
+            if campo == "notas":
+                valor = self._notas_significativas(metodo, valor)
+            if valor:
+                return True
+        return False
 
     def clean(self):
         cleaned_data = super().clean()
@@ -799,7 +846,7 @@ class CierreTransaccionForm(forms.ModelForm):
         banco = (cleaned_data.get("banco") or "").strip()
         monto = cleaned_data.get("monto")
         ref = (cleaned_data.get("ref") or "").strip()
-        notas = (cleaned_data.get("notas") or "").strip()
+        notas = self._notas_significativas(metodo, cleaned_data.get("notas"))
 
         # Fila vacía: no se valida ni se guarda.
         if not any([banco, monto, ref, notas]):
@@ -880,9 +927,10 @@ class CierreTransaccionAjusteForm(CierreTransaccionForm):
         if self.instance and self.instance.pk:
             return cleaned_data
 
+        metodo = cleaned_data.get("metodo_pago")
         banco = (cleaned_data.get("banco") or "").strip()
         ref = (cleaned_data.get("ref") or "").strip()
-        notas = (cleaned_data.get("notas") or "").strip()
+        notas = self._notas_significativas(metodo, cleaned_data.get("notas"))
         monto = cleaned_data.get("monto")
         confirmado = cleaned_data.get("confirmado_banco")
         if not any([banco, ref, notas, monto, confirmado]):

@@ -347,16 +347,8 @@
                                                 {% for e in f.ref.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
                                             </td>
                                             <td>
-                                                {% if tarjeta.valor == "PAGO_MOVIL" and not puede_editar_notas_pago_movil %}
-                                                {{ f.notas.as_hidden }}
-                                                <span class="form-control form-control-sm bg-light text-muted"
-                                                      title="Solo supervisora o soporte puede editar esta nota">
-                                                    {{ f.notas.value|default:"—" }}
-                                                </span>
-                                                {% else %}
                                                 {{ f.notas }}
                                                 {% for e in f.notas.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                                                {% endif %}
                                             </td>
                                             {% if puede_eliminar_transacciones %}
                                             <td class="text-center">
@@ -457,16 +449,8 @@
                                                 {% for e in f.ref.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
                                             </td>
                                             <td>
-                                                {% if tarjeta.valor == "PAGO_MOVIL" and not puede_editar_notas_pago_movil %}
-                                                {{ f.notas.as_hidden }}
-                                                <span class="form-control form-control-sm bg-light text-muted"
-                                                      title="Solo supervisora o soporte puede editar esta nota">
-                                                    {{ f.notas.value|default:"—" }}
-                                                </span>
-                                                {% else %}
                                                 {{ f.notas }}
                                                 {% for e in f.notas.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
-                                                {% endif %}
                                             </td>
                                             {% if puede_eliminar_transacciones %}
                                             <td class="text-center">
@@ -517,6 +501,17 @@
                     </td>
                     {% endif %}
                 </tr>
+            </template>
+
+            <template id="plantilla-notas-banco">
+                <select name="transacciones-__prefix__-notas" id="id_transacciones-__prefix__-notas"
+                        class="form-select form-select-sm">
+                    <option value="SI" selected>Sí</option>
+                    <option value="01">01</option>
+                    <option value="02">02</option>
+                    <option value="03">03</option>
+                    <option value="04">04</option>
+                </select>
             </template>
 
             {# ── Novedades: transacciones eliminadas con monto y/o referencia ── #}
@@ -1311,7 +1306,7 @@
             const inputMonto = fila.querySelector('input[name$="-monto"]');
             const inputRef = fila.querySelector('input[name$="-ref"]');
             const selectBanco = fila.querySelector('select[name$="-banco"]');
-            const inputNotas = fila.querySelector('input[name$="-notas"]');
+            const inputNotas = fila.querySelector('[name$="-notas"]');
             const monto = numero(inputMonto ? inputMonto.value : 0);
             const ref = String(inputRef ? inputRef.value : '').trim();
             if (monto <= 0 && !ref) return;
@@ -1410,11 +1405,13 @@
                 const selectBanco = fila.querySelector('select[name$="-banco"]');
                 const inputMonto = fila.querySelector('input[name$="-monto"]');
                 const inputRef = fila.querySelector('input[name$="-ref"]');
-                const inputNotas = fila.querySelector('input[name$="-notas"]');
+                const inputNotas = fila.querySelector('[name$="-notas"]');
                 const banco = selectBanco ? selectBanco.value : '';
                 const monto = numero(inputMonto ? inputMonto.value : 0);
                 const ref = inputRef ? inputRef.value : '';
                 const notas = inputNotas ? inputNotas.value : '';
+                const esNotaBanco = metodoEl.value === 'PAGO_MOVIL' || metodoEl.value === 'TRANSFERENCIA';
+                const notasSignificativas = esNotaBanco && String(notas).trim() === 'SI' ? '' : String(notas).trim();
 
                 // Se conserva toda fila con datos, aunque falte el monto: el
                 // La sesión es la copia de seguridad si se recarga la página.
@@ -1422,7 +1419,7 @@
                     !monto &&
                     !String(banco).trim() &&
                     !String(ref).trim() &&
-                    !String(notas).trim()
+                    !notasSignificativas
                 ) {
                     return;
                 }
@@ -1806,13 +1803,27 @@
             return filas.length;
         }
 
+        function aplicarSelectNotasBanco(fila, metodo, indice) {
+            if (!fila || (metodo !== 'PAGO_MOVIL' && metodo !== 'TRANSFERENCIA')) return;
+            const plantillaNotas = document.getElementById('plantilla-notas-banco');
+            const campoNotas = fila.querySelector('[name$="-notas"]');
+            if (!plantillaNotas || !campoNotas) return;
+            const temp = document.createElement('div');
+            temp.innerHTML = plantillaNotas.innerHTML.replace(/__prefix__/g, indice).trim();
+            const select = temp.firstElementChild;
+            if (select) campoNotas.replaceWith(select);
+        }
+
         function insertarFilaVacia(tbody, metodo) {
             if (!plantillaFila) return null;
+            const indice = siguienteIndiceTransaccion();
             const html = plantillaFila.innerHTML
-                .replace(/__prefix__/g, siguienteIndiceTransaccion())
+                .replace(/__prefix__/g, indice)
                 .replace(/__metodo__/g, metodo);
             tbody.insertAdjacentHTML('beforeend', html);
-            return tbody.lastElementChild;
+            const filaNueva = tbody.lastElementChild;
+            aplicarSelectNotasBanco(filaNueva, metodo, indice);
+            return filaNueva;
         }
 
         function aplicarTransaccionesRemotas(remotas) {
@@ -1841,11 +1852,21 @@
                     const banco = fila.querySelector('select[name$="-banco"]');
                     const monto = fila.querySelector('input[name$="-monto"]');
                     const ref = fila.querySelector('input[name$="-ref"]');
-                    const notas = fila.querySelector('input[name$="-notas"]');
+                    const notas = fila.querySelector('[name$="-notas"]');
                     if (banco) banco.value = t.banco || '';
                     if (monto) monto.value = numero(t.monto).toFixed(2);
                     if (ref) ref.value = t.ref || '';
-                    if (notas) notas.value = t.notas || '';
+                    if (notas) {
+                        const esNotaBanco = metodo === 'PAGO_MOVIL' || metodo === 'TRANSFERENCIA';
+                        const valNota = t.notas || (esNotaBanco ? 'SI' : '');
+                        if (notas.tagName === 'SELECT' && valNota && !notas.querySelector('option[value="' + CSS.escape(valNota) + '"]')) {
+                            const opt = document.createElement('option');
+                            opt.value = valNota;
+                            opt.textContent = valNota;
+                            notas.appendChild(opt);
+                        }
+                        notas.value = valNota;
+                    }
                 });
             });
 
@@ -2156,11 +2177,15 @@
                 const inputMonto = fila.querySelector('input[name$="-monto"]');
                 const selectBanco = fila.querySelector('select[name$="-banco"]');
                 const inputRef = fila.querySelector('input[name$="-ref"]');
-                const inputNotas = fila.querySelector('input[name$="-notas"]');
+                const inputNotas = fila.querySelector('[name$="-notas"]');
+                const metodoEl = fila.querySelector('input[name$="-metodo_pago"], select[name$="-metodo_pago"]');
+                const metodo = metodoEl ? metodoEl.value : '';
                 const monto = numero(inputMonto ? inputMonto.value : 0);
                 const banco = selectBanco ? String(selectBanco.value).trim() : '';
                 const ref = inputRef ? String(inputRef.value).trim() : '';
-                const notas = inputNotas ? String(inputNotas.value).trim() : '';
+                const notasRaw = inputNotas ? String(inputNotas.value).trim() : '';
+                const esNotaBanco = metodo === 'PAGO_MOVIL' || metodo === 'TRANSFERENCIA';
+                const notas = esNotaBanco && notasRaw === 'SI' ? '' : notasRaw;
                 if (!monto && !banco && !ref && !notas) return;
                 if (monto > 0) return;
 
@@ -2201,32 +2226,12 @@
 
                 // La fila se inserta ya con un índice numérico y luego se
                 // renumera todo para que coincida con TOTAL_FORMS.
+                const indice = siguienteIndiceTransaccion();
                 const html = plantillaFila.innerHTML
-                    .replace(/__prefix__/g, siguienteIndiceTransaccion())
+                    .replace(/__prefix__/g, indice)
                     .replace(/__metodo__/g, metodo);
                 tbody.insertAdjacentHTML('beforeend', html);
-
-                // En Pago Móvil la nota es de solo lectura para la cajera.
-                // Se conserva un hidden con el mismo name para no romper el formset.
-                if (metodo === 'PAGO_MOVIL' && !puedeEditarNotasPagoMovil) {
-                    const filaNueva = tbody.lastElementChild;
-                    const inputNotas = filaNueva
-                        ? filaNueva.querySelector('input[name$="-notas"]')
-                        : null;
-                    if (inputNotas) {
-                        const oculto = document.createElement('input');
-                        oculto.type = 'hidden';
-                        oculto.name = inputNotas.name;
-                        oculto.id = inputNotas.id;
-                        oculto.value = '';
-                        const texto = document.createElement('span');
-                        texto.className = 'form-control form-control-sm bg-light text-muted';
-                        texto.title = 'Solo supervisora o soporte puede editar esta nota';
-                        texto.textContent = '—';
-                        inputNotas.replaceWith(oculto);
-                        oculto.insertAdjacentElement('afterend', texto);
-                    }
-                }
+                aplicarSelectNotasBanco(tbody.lastElementChild, metodo, indice);
 
                 reindexarTransacciones();
                 recalcularDesdeTransacciones();

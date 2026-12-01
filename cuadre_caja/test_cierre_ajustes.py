@@ -1436,3 +1436,72 @@ class RevisionBancoTests(TestCase):
         self.assertEqual(hist_verde.status_code, 200)
         self.assertContains(hist_verde, '<tr class="table-success">')
         self.assertContains(hist_verde, "Banco revisado")
+
+
+class NotasSelectPagoMovilTransferenciaTests(TestCase):
+    """Verifica el select de notas (Sí, 01..04) en Pago Móvil y Transferencia."""
+
+    def setUp(self):
+        self.cajera = _crear_usuario("nota_cajera", rol="cuadre_caja")
+        self.supervisor = _crear_usuario("nota_super", rol="supervisor_cuadre_caja")
+        self.departamento = Departamento.objects.create(
+            nombre="Depto Notas", slug="depto-notas"
+        )
+        self.caja = Caja.objects.create(
+            departamento=self.departamento, nombre="Caja Notas", numero=12
+        )
+
+    def test_cerrar_caja_renderiza_select_notas_y_guarda_opcion_e_ignora_vacias(self):
+        self.client.force_login(self.cajera)
+        url = reverse("cuadre_caja:cerrar_caja", args=[self.caja.id])
+
+        resp_get = self.client.get(url)
+        self.assertEqual(resp_get.status_code, 200)
+        self.assertContains(resp_get, '<option value="SI" selected>Sí</option>')
+        self.assertContains(resp_get, '<option value="01">01</option>')
+        self.assertContains(resp_get, '<option value="04">04</option>')
+
+        # Fila con PAGO_MOVIL ("02"), fila con TRANSFERENCIA ("SI"),
+        # más una fila vacía de PAGO_MOVIL con valor predeterminado "SI".
+        datos = _post_cierre(
+            transacciones=[
+                {
+                    "metodo_pago": "PAGO_MOVIL",
+                    "banco": "Banesco",
+                    "monto": "100.00",
+                    "ref": "1234",
+                    "notas": "02",
+                },
+                {
+                    "metodo_pago": "TRANSFERENCIA",
+                    "banco": "Mercantil",
+                    "monto": "50.00",
+                    "ref": "5678",
+                    "notas": "SI",
+                },
+                {
+                    "metodo_pago": "PAGO_MOVIL",
+                    "banco": "",
+                    "monto": "",
+                    "ref": "",
+                    "notas": "SI",
+                },
+            ]
+        )
+        resp_post = self.client.post(url, datos)
+        self.assertEqual(resp_post.status_code, 302)
+
+        cierre = CierreCaja.objects.get(caja=self.caja, turno="AM")
+        self.assertEqual(cierre.transacciones.count(), 2)
+        pm = cierre.transacciones.get(metodo_pago="PAGO_MOVIL")
+        tr = cierre.transacciones.get(metodo_pago="TRANSFERENCIA")
+        self.assertEqual(pm.notas, "02")
+        self.assertEqual(tr.notas, "SI")
+
+        self.client.force_login(self.supervisor)
+        resp_ajuste = self.client.get(
+            reverse("cuadre_caja:cierre_ajustar", args=[cierre.id])
+        )
+        self.assertEqual(resp_ajuste.status_code, 200)
+        self.assertContains(resp_ajuste, '<option value="02" selected>02</option>')
+        self.assertContains(resp_ajuste, "plantilla-notas-banco")
