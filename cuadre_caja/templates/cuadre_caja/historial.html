@@ -157,16 +157,25 @@
                         </thead>
                         <tbody>
                             {% for cierre in grupo.cierres %}
-                            <tr>
+                            <tr{% if cierre.id in cierres_banco_confirmado %} class="table-success"{% endif %}>
                                 <td class="ps-3 fw-semibold">
                                     {{ cierre.caja.nombre }}
+                                    {% if cierre.id in cierres_banco_confirmado %}
+                                    <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle ms-1 badge-banco-revisado">
+                                        <i class="bi bi-check-circle-fill me-1"></i>Banco revisado
+                                    </span>
+                                    {% endif %}
                                     {% if cierre.id in pagos_movil_no_confirmados %}
                                     <div class="small fw-normal text-danger mt-1 nota-pago-movil-no">
                                         <i class="bi bi-exclamation-triangle-fill me-1"></i>Este pago móvil no se procesó
                                     </div>
                                     {% endif %}
                                 </td>
-                                <td><span class="badge bg-light text-secondary border">{{ cierre.get_turno_display }}</span></td>
+                                <td>
+                                    <span class="badge badge-turno-banco {% if cierre.id in cierres_banco_confirmado %}bg-success text-white{% else %}bg-light text-secondary border{% endif %}">
+                                        {{ cierre.get_turno_display }}
+                                    </span>
+                                </td>
                                 <td>{{ cierre.nombre_cajera }}</td>
                                 <td class="text-center">
                                     {% if cierre.cuadre_si_no == "SI" %}
@@ -191,8 +200,8 @@
                                             data-cierre-id="{{ cierre.id }}"
                                             data-caja="{{ cierre.caja.nombre }}"
                                             data-url="{% url 'cuadre_caja:revision_pago_movil' cierre.id %}"
-                                            title="Revisión de pago móvil">
-                                            <i class="bi bi-cash-check me-1"></i> Revisión de pago móvil
+                                            title="Revisión de banco">
+                                            <i class="bi bi-cash-check me-1"></i> Revisión de banco
                                         </button>
                                         {% endif %}
                                         <a href="{% url 'cuadre_caja:cierre_detalle' cierre.id %}"
@@ -335,7 +344,7 @@
             {% csrf_token %}
             <div class="modal-header">
                 <h5 class="modal-title" id="titulo-revision-pago-movil">
-                    <i class="bi bi-cash-check me-2 text-primary"></i>Revisión de pago móvil
+                    <i class="bi bi-cash-check me-2 text-primary"></i>Revisión de banco
                 </h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
             </div>
@@ -415,20 +424,28 @@
             return '<span class="badge bg-secondary">Pendiente</span>';
         }
 
-        function columnaConfirmacionPagoMovil(t, puedeConfirmar) {
+        function columnaConfirmacionBanco(item, urlPlantilla, puedeConfirmar) {
             if (!puedeConfirmar) {
-                return estadoConfirmacionPagoMovil(t.confirmado_banco);
+                return estadoConfirmacionPagoMovil(item.confirmado_banco);
             }
-            const url = '{% url "cuadre_caja:pago_movil_confirmar" 0 %}'.replace('0', String(t.id));
+            const url = urlPlantilla.replace('0', String(item.id));
             return '<div class="btn-group btn-group-sm" role="group" aria-label="Confirmado por el banco">' +
                 '<button type="button" class="btn btn-outline-success btn-confirmar-banco' +
-                (t.confirmado_banco === 'SI' ? ' active' : '') + '" data-valor="SI" data-url="' + url + '">Sí</button>' +
+                (item.confirmado_banco === 'SI' ? ' active' : '') + '" data-valor="SI" data-url="' + url + '">Sí</button>' +
                 '<button type="button" class="btn btn-outline-danger btn-confirmar-banco' +
-                (t.confirmado_banco === 'NO' ? ' active' : '') + '" data-valor="NO" data-url="' + url + '">No</button>' +
+                (item.confirmado_banco === 'NO' ? ' active' : '') + '" data-valor="NO" data-url="' + url + '">No</button>' +
                 '</div>';
         }
 
-        function actualizarNotaHistorial(tieneNo) {
+        function columnaConfirmacionPagoMovil(t, puedeConfirmar) {
+            return columnaConfirmacionBanco(
+                t,
+                '{% url "cuadre_caja:pago_movil_confirmar" 0 %}',
+                puedeConfirmar
+            );
+        }
+
+        function actualizarNotaHistorial(tieneNo, todosEnVerde) {
             if (!filaCierreActual) return;
             const celda = filaCierreActual.querySelector('td');
             if (!celda) return;
@@ -440,6 +457,29 @@
                 celda.appendChild(nota);
             } else if (!tieneNo && nota) {
                 nota.remove();
+            }
+
+            filaCierreActual.classList.toggle('table-success', Boolean(todosEnVerde));
+            const badgeTurno = filaCierreActual.querySelector('.badge-turno-banco');
+            if (badgeTurno) {
+                badgeTurno.classList.toggle('bg-success', Boolean(todosEnVerde));
+                badgeTurno.classList.toggle('text-white', Boolean(todosEnVerde));
+                badgeTurno.classList.toggle('bg-light', !todosEnVerde);
+                badgeTurno.classList.toggle('text-secondary', !todosEnVerde);
+                badgeTurno.classList.toggle('border', !todosEnVerde);
+            }
+            let badgeRevisado = filaCierreActual.querySelector('.badge-banco-revisado');
+            if (todosEnVerde && !badgeRevisado) {
+                badgeRevisado = document.createElement('span');
+                badgeRevisado.className = 'badge bg-success-subtle text-success-emphasis border border-success-subtle ms-1 badge-banco-revisado';
+                badgeRevisado.innerHTML = '<i class="bi bi-check-circle-fill me-1"></i>Banco revisado';
+                if (nota) {
+                    celda.insertBefore(badgeRevisado, nota);
+                } else {
+                    celda.appendChild(badgeRevisado);
+                }
+            } else if (!todosEnVerde && badgeRevisado) {
+                badgeRevisado.remove();
             }
         }
 
@@ -453,29 +493,57 @@
                 '</div>';
 
             html += '<div class="alert alert-info py-2 px-3 small d-flex flex-wrap justify-content-between align-items-center gap-2">' +
-                '<span><strong>' + Number(datos.cantidad) + '</strong> transacción(es) de pago móvil</span>' +
+                '<span><strong>' + Number(datos.cantidad) + '</strong> transacción(es) de pago móvil y transferencia</span>' +
                 '<strong class="fs-6">Bs ' + montoPagoMovil(datos.total) + '</strong>' +
                 '</div>';
 
             html += '<div id="alerta-no-pago-movil" class="alert alert-danger py-2 px-3 small' +
                 (datos.tiene_no ? '' : ' d-none') + '">' +
-                '<i class="bi bi-exclamation-triangle-fill me-1"></i>Este pago móvil no se procesó</div>';
+                '<i class="bi bi-exclamation-triangle-fill me-1"></i>Hay pagos no procesados por el banco</div>';
 
             if (!datos.transacciones || !datos.transacciones.length) {
-                html += '<p class="text-center text-muted py-4 mb-0">Este cuadre no registra transacciones de pago móvil.</p>';
+                html += '<p class="text-center text-muted py-3 mb-3">Este cuadre no registra pagos móviles ni transferencias.</p>';
             } else {
-                html += '<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0">' +
+                html += '<div class="table-responsive mb-4"><table class="table table-sm table-hover align-middle mb-0">' +
                     '<thead class="table-light"><tr>' +
-                    '<th>Banco</th><th>Referencia</th><th class="text-end">Monto (Bs)</th>' +
+                    '<th>Método</th><th>Banco</th><th>Referencia</th><th class="text-end">Monto (Bs)</th>' +
                     '<th>Confirmado por el banco</th><th>Notas</th>' +
                     '</tr></thead><tbody>';
                 datos.transacciones.forEach(function (t) {
                     html += '<tr>' +
+                        '<td><span class="badge bg-light text-dark border">' + escaparPagoMovil(t.metodo || 'Pago Móvil') + '</span></td>' +
                         '<td>' + escaparPagoMovil(t.banco) + '</td>' +
                         '<td class="font-monospace small">' + escaparPagoMovil(t.ref) + '</td>' +
                         '<td class="text-end monto fw-semibold">' + montoPagoMovil(t.monto) + '</td>' +
                         '<td>' + columnaConfirmacionPagoMovil(t, datos.puede_confirmar) + '</td>' +
                         '<td class="small text-muted">' + escaparPagoMovil(t.notas || '-') + '</td>' +
+                        '</tr>';
+                });
+                html += '</tbody></table></div>';
+            }
+
+            html += '<div class="alert alert-warning py-2 px-3 small d-flex flex-wrap justify-content-between align-items-center gap-2">' +
+                '<span><strong>' + Number(datos.cantidad_egresos || 0) + '</strong> egreso(s) y movimiento(s) registrados</span>' +
+                '<strong class="fs-6">Bs ' + montoPagoMovil(datos.total_egresos || 0) + '</strong>' +
+                '</div>';
+
+            if (!datos.egresos || !datos.egresos.length) {
+                html += '<p class="text-center text-muted py-3 mb-0">Este cuadre no registra egresos.</p>';
+            } else {
+                html += '<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0">' +
+                    '<thead class="table-light"><tr>' +
+                    '<th>Tipo</th><th>Cédula</th><th>Teléfono</th><th>Banco</th><th>Moneda</th><th>Referencia</th><th class="text-end">Monto</th><th>Confirmado por el banco</th>' +
+                    '</tr></thead><tbody>';
+                datos.egresos.forEach(function (e) {
+                    html += '<tr>' +
+                        '<td>' + escaparPagoMovil(e.tipo) + '</td>' +
+                        '<td class="small">' + escaparPagoMovil(e.cedula) + '</td>' +
+                        '<td class="small">' + escaparPagoMovil(e.telefono) + '</td>' +
+                        '<td>' + escaparPagoMovil(e.banco) + '</td>' +
+                        '<td>' + escaparPagoMovil(e.moneda) + '</td>' +
+                        '<td class="font-monospace small">' + escaparPagoMovil(e.referencia) + '</td>' +
+                        '<td class="text-end monto fw-semibold">' + montoPagoMovil(e.monto) + '</td>' +
+                        '<td>' + columnaConfirmacionBanco(e, '{% url "cuadre_caja:egreso_cierre_confirmar" 0 %}', datos.puede_confirmar) + '</td>' +
                         '</tr>';
                 });
                 html += '</tbody></table></div>';
@@ -534,9 +602,17 @@
                             cuerpoPagoMovil.querySelectorAll('.btn-confirmar-banco[data-valor="NO"]'),
                             function (b) { return b.classList.contains('active'); }
                         );
+                        const gruposBanco = cuerpoPagoMovil.querySelectorAll('.btn-group[aria-label="Confirmado por el banco"]');
+                        const todosEnVerde = gruposBanco.length > 0 && Array.prototype.every.call(
+                            gruposBanco,
+                            function (g) {
+                                const si = g.querySelector('.btn-confirmar-banco[data-valor="SI"]');
+                                return Boolean(si && si.classList.contains('active'));
+                            }
+                        );
                         const alerta = document.getElementById('alerta-no-pago-movil');
                         if (alerta) alerta.classList.toggle('d-none', !quedaNo);
-                        actualizarNotaHistorial(quedaNo);
+                        actualizarNotaHistorial(quedaNo, todosEnVerde);
                     })
                     .catch(function () {
                         Swal.fire({

@@ -2487,13 +2487,37 @@ def historial(request):
     for cierre in cierres_pagina:
         cierres_por_fecha.setdefault(cierre.fecha, []).append(cierre)
 
-    pagos_movil_no_confirmados = set(
-        CierreTransaccion.objects.filter(
-            cierre_id__in=[cierre.id for cierre in cierres_pagina],
-            metodo_pago=MetodoPagoChoices.PAGO_MOVIL,
-            confirmado_banco="NO",
-        ).values_list("cierre_id", flat=True)
-    )
+    cierre_ids = [cierre.id for cierre in cierres_pagina]
+    transacciones_banco = CierreTransaccion.objects.filter(
+        cierre_id__in=cierre_ids,
+        metodo_pago__in=[
+            MetodoPagoChoices.PAGO_MOVIL,
+            MetodoPagoChoices.TRANSFERENCIA,
+        ],
+    ).values_list("cierre_id", "confirmado_banco")
+    egresos_banco = EgresoCierre.objects.filter(
+        cierre_id__in=cierre_ids,
+    ).values_list("cierre_id", "confirmado_banco")
+
+    estado_banco_por_cierre = {}
+    for cid, conf in list(transacciones_banco) + list(egresos_banco):
+        info = estado_banco_por_cierre.setdefault(
+            cid, {"total": 0, "no": False, "pendiente": False}
+        )
+        info["total"] += 1
+        if conf == "NO":
+            info["no"] = True
+        elif conf != "SI":
+            info["pendiente"] = True
+
+    pagos_movil_no_confirmados = {
+        cid for cid, info in estado_banco_por_cierre.items() if info["no"]
+    }
+    cierres_banco_confirmado = {
+        cid
+        for cid, info in estado_banco_por_cierre.items()
+        if info["total"] > 0 and not info["no"] and not info["pendiente"]
+    }
 
     dias = []
     for fecha in fechas_pagina:
@@ -2553,6 +2577,7 @@ def historial(request):
             "total_registros": cierres.count(),
             "total_dias": paginator.count,
             "pagos_movil_no_confirmados": pagos_movil_no_confirmados,
+            "cierres_banco_confirmado": cierres_banco_confirmado,
             "cierres_ajuste": cierres_pagina,
         },
     )
@@ -2668,19 +2693,27 @@ def cierre_eliminar(request, cierre_id):
 
 @supervisor_required
 def revision_pago_movil(request, cierre_id):
-    """Devuelve solo las transacciones de pago móvil de un cierre."""
+    """Devuelve pago móvil, transferencias y egresos de un cierre para revisión de banco."""
     cierre = get_object_or_404(
         CierreCaja.objects.select_related("caja__departamento"),
         pk=cierre_id,
     )
     transacciones = (
-        cierre.transacciones.filter(metodo_pago=MetodoPagoChoices.PAGO_MOVIL)
+        cierre.transacciones.filter(
+            metodo_pago__in=[
+                MetodoPagoChoices.PAGO_MOVIL,
+                MetodoPagoChoices.TRANSFERENCIA,
+            ]
+        )
         .order_by("id")
-        .values("id", "banco", "monto", "ref", "notas", "confirmado_banco")
+        .values("id", "metodo_pago", "banco", "monto", "ref", "notas", "confirmado_banco")
     )
+    etiquetas_metodo = dict(MetodoPagoChoices.choices)
     items = [
         {
             "id": t["id"],
+            "metodo_pago": t["metodo_pago"],
+            "metodo": etiquetas_metodo.get(t["metodo_pago"], t["metodo_pago"]),
             "banco": t["banco"] or "-",
             "monto": float(t["monto"] or 0),
             "ref": t["ref"] or "-",
@@ -2688,6 +2721,20 @@ def revision_pago_movil(request, cierre_id):
             "confirmado_banco": t["confirmado_banco"],
         }
         for t in transacciones
+    ]
+    egresos = [
+        {
+            "id": e.id,
+            "tipo": e.get_tipo_display(),
+            "cedula": e.cedula or "-",
+            "telefono": e.telefono or "-",
+            "banco": e.banco or "-",
+            "moneda": e.moneda or "BS",
+            "monto": float(e.monto or 0),
+            "referencia": e.referencia or "-",
+            "confirmado_banco": e.confirmado_banco,
+        }
+        for e in cierre.egresos.order_by("id")
     ]
 
     return JsonResponse(
@@ -2702,8 +2749,14 @@ def revision_pago_movil(request, cierre_id):
             "transacciones": items,
             "cantidad": len(items),
             "total": round(sum(item["monto"] for item in items), 2),
+            "egresos": egresos,
+            "cantidad_egresos": len(egresos),
+            "total_egresos": round(sum(item["monto"] for item in egresos), 2),
             "puede_confirmar": _es_admin_o_soporte(request.user),
-            "tiene_no": any(item["confirmado_banco"] == "NO" for item in items),
+            "tiene_no": (
+                any(item["confirmado_banco"] == "NO" for item in items)
+                or any(item["confirmado_banco"] == "NO" for item in egresos)
+            ),
         }
     )
 
@@ -2727,7 +2780,10 @@ def pago_movil_confirmar(request, transaccion_id):
     transaccion = get_object_or_404(
         CierreTransaccion,
         pk=transaccion_id,
-        metodo_pago=MetodoPagoChoices.PAGO_MOVIL,
+        metodo_pago__in=[
+            MetodoPagoChoices.PAGO_MOVIL,
+            MetodoPagoChoices.TRANSFERENCIA,
+        ],
     )
     valor = (request.POST.get("confirmado") or "").strip().upper()
     if valor not in {"SI", "NO"}:
@@ -2738,6 +2794,26 @@ def pago_movil_confirmar(request, transaccion_id):
     return JsonResponse(
         {"ok": True, "id": transaccion.id, "confirmado": valor}
     )
+
+
+@supervisor_required
+@require_POST
+def egreso_cierre_confirmar(request, egreso_id):
+    """Marca un vuelto/egreso de cierre como confirmado o no por el banco."""
+    if not _es_admin_o_soporte(request.user):
+        return JsonResponse(
+            {"ok": False, "error": "No tienes permiso para confirmar pagos."},
+            status=403,
+        )
+
+    egreso = get_object_or_404(EgresoCierre, pk=egreso_id)
+    valor = (request.POST.get("confirmado") or "").strip().upper()
+    if valor not in {"SI", "NO"}:
+        return JsonResponse({"ok": False, "error": "Valor inválido."}, status=400)
+
+    egreso.confirmado_banco = valor
+    egreso.save(update_fields=["confirmado_banco"])
+    return JsonResponse({"ok": True, "id": egreso.id, "confirmado": valor})
 
 
 @supervisor_required

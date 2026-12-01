@@ -362,11 +362,16 @@
                 <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                     <div>
                         <h5 class="mb-0 fw-bold"><i class="bi bi-arrow-up-right-circle me-2 text-danger"></i>Movimientos de caja: egresos y salidas (<span id="contador-egresos">{{ egresos|length }}</span>)</h5>
-                        <small class="text-muted">Vuelto de caja (Egreso) resta del total en Bs; Salida es informativa.</small>
+                        <small class="text-muted">Vuelto de caja (Egreso) y Fondo restan del total en Bs; Salida es informativa.</small>
                     </div>
-                    <button type="button" class="btn btn-sm btn-outline-danger" id="btn-agregar-egreso">
-                        <i class="bi bi-plus-lg me-1"></i> Añadir movimiento
-                    </button>
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="button" class="btn btn-sm btn-outline-warning" id="btn-agregar-fondo">
+                            <i class="bi bi-plus-lg me-1"></i> Añadir Fondo
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-danger" id="btn-agregar-egreso">
+                            <i class="bi bi-plus-lg me-1"></i> Añadir movimiento
+                        </button>
+                    </div>
                 </div>
                 <div class="card-body p-0">
                     {% if egresos_formset.non_form_errors %}
@@ -516,7 +521,7 @@
                     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
                         <div class="small text-muted">
                             {% if not puede_confirmar %}
-                            «Confirmado por el banco» se gestiona desde la revisión de pago móvil.
+                            «Confirmado por el banco» se gestiona desde la revisión de banco.
                             {% else %}
                             Puedes actualizar «Confirmado por el banco» en las transacciones de pago móvil.
                             {% endif %}
@@ -704,6 +709,7 @@
         const totalEgresosForms = document.querySelector('input[name="egresos-TOTAL_FORMS"]');
         const cuerpoEgresos = document.getElementById('cuerpo-egresos-ajuste');
         const btnAgregarEgreso = document.getElementById('btn-agregar-egreso');
+        const btnAgregarFondo = document.getElementById('btn-agregar-fondo');
         const contadorEgresos = document.getElementById('contador-egresos');
         if (!form || !plantilla || !totalForms) return;
 
@@ -846,16 +852,66 @@
             alternar();
         }
 
-        if (btnAgregarEgreso && plantillaEgreso && totalEgresosForms && cuerpoEgresos) {
-            btnAgregarEgreso.addEventListener('click', function () {
-                const vacia = document.getElementById('fila-sin-egresos');
-                if (vacia) vacia.remove();
+        function ajustarModoFondoFila(fila) {
+            if (!fila) return;
+            const tipoEl = fila.querySelector('select[name$="-tipo"]');
+            const esFondo = tipoEl && tipoEl.value === 'FONDO';
+            ['cedula', 'telefono', 'banco', 'referencia', 'imagen'].forEach(function (campo) {
+                const input = fila.querySelector('[name$="-' + campo + '"]');
+                if (!input) return;
+                const celda = input.closest('td');
+                if (celda) celda.classList.toggle('opacity-25', esFondo);
+                input.tabIndex = esFondo ? -1 : 0;
+                input.style.pointerEvents = esFondo ? 'none' : '';
+            });
+            const monedaEl = fila.querySelector('select[name$="-moneda"]');
+            if (monedaEl && esFondo) {
+                monedaEl.value = 'BS';
+            }
+        }
 
-                const indice = parseInt(totalEgresosForms.value, 10) || 0;
-                const fila = plantillaEgreso.innerHTML.replace(/__prefix__/g, indice);
-                cuerpoEgresos.insertAdjacentHTML('beforeend', fila);
-                totalEgresosForms.value = indice + 1;
-                actualizarContadorEgresos();
+        function agregarFilaMovimiento(tipoInicial) {
+            if (!plantillaEgreso || !totalEgresosForms || !cuerpoEgresos) return;
+            const vacia = document.getElementById('fila-sin-egresos');
+            if (vacia) vacia.remove();
+
+            const indice = parseInt(totalEgresosForms.value, 10) || 0;
+            const filaHtml = plantillaEgreso.innerHTML.replace(/__prefix__/g, indice);
+            cuerpoEgresos.insertAdjacentHTML('beforeend', filaHtml);
+            totalEgresosForms.value = indice + 1;
+
+            const nuevaFila = cuerpoEgresos.lastElementChild;
+            if (nuevaFila && tipoInicial) {
+                const tipoEl = nuevaFila.querySelector('select[name$="-tipo"]');
+                if (tipoEl) tipoEl.value = tipoInicial;
+            }
+            ajustarModoFondoFila(nuevaFila);
+            actualizarContadorEgresos();
+
+            if (nuevaFila && tipoInicial === 'FONDO') {
+                const montoEl = nuevaFila.querySelector('input[name$="-monto"]');
+                if (montoEl) montoEl.focus();
+            }
+        }
+
+        if (btnAgregarEgreso) {
+            btnAgregarEgreso.addEventListener('click', function () {
+                agregarFilaMovimiento('');
+            });
+        }
+
+        if (btnAgregarFondo) {
+            btnAgregarFondo.addEventListener('click', function () {
+                agregarFilaMovimiento('FONDO');
+            });
+        }
+
+        if (cuerpoEgresos) {
+            cuerpoEgresos.querySelectorAll('tr.fila-egreso').forEach(ajustarModoFondoFila);
+            cuerpoEgresos.addEventListener('change', function (e) {
+                if (e.target.matches('select[name$="-tipo"]')) {
+                    ajustarModoFondoFila(e.target.closest('tr.fila-egreso'));
+                }
             });
         }
 

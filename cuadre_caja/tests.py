@@ -851,7 +851,7 @@ class CreditoInsumosComoTransaccionTests(TestCase):
             metodos_bs[:4], ["EFECTIVO_BS", "CREDITO", "INSUMOS", "PUNTO_VENTA"]
         )
         tipos = [tipo[0] for tipo in respuesta.context["tipos_movimiento"]]
-        self.assertEqual(tipos, ["EGRESO"])
+        self.assertEqual(tipos, ["EGRESO", "FONDO"])
         self.assertContains(respuesta, 'id="cuerpo-CREDITO"')
         self.assertContains(respuesta, 'id="cuerpo-INSUMOS"')
         self.assertNotContains(respuesta, 'id="suma-egreso-BS-CREDITO"')

@@ -1288,3 +1288,151 @@ class MovimientoFondoCuadreTests(TestCase):
         # 30.00 (EGRESO) + 20.00 (FONDO) = 50.00 que restan al cuadre
         self.assertEqual(cierre.total_vueltos_bs, Decimal("50.00"))
         self.assertEqual(cierre.total_equivalente_bs, Decimal("150.00"))
+
+    def test_ajuste_de_cuadre_permite_agregar_fondo_y_resta_al_cuadre(self):
+        supervisor = _crear_usuario("fondo_supervisor", rol="supervisor_cuadre_caja")
+        cierre = CierreCaja.objects.create(
+            caja=self.caja,
+            fecha=timezone.localdate(),
+            turno="PM",
+            nombre_cajera="Ana Pérez",
+            total_bs=Decimal("100.00"),
+            usuario=supervisor,
+        )
+        CierreTransaccion.objects.create(
+            cierre=cierre,
+            metodo_pago="EFECTIVO_BS",
+            monto=Decimal("100.00"),
+        )
+        self.client.force_login(supervisor)
+
+        get_resp = self.client.get(reverse("cuadre_caja:cierre_ajustar", args=[cierre.id]))
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertContains(get_resp, "btn-agregar-fondo")
+        self.assertContains(get_resp, "FONDO")
+
+        datos = _post_ajuste(cierre, "Agregar fondo en ajuste")
+        datos.update(_management("egresos", 1, initial=0, max_num=1000))
+        datos.update(
+            {
+                "egresos-0-tipo": "FONDO",
+                "egresos-0-moneda": "BS",
+                "egresos-0-monto": "35.00",
+            }
+        )
+        post_resp = self.client.post(
+            reverse("cuadre_caja:cierre_ajustar", args=[cierre.id]), datos
+        )
+        self.assertEqual(post_resp.status_code, 302)
+
+        cierre.refresh_from_db()
+        self.assertEqual(cierre.total_vueltos_bs, Decimal("35.00"))
+        self.assertEqual(cierre.total_equivalente_bs, Decimal("65.00"))
+        self.assertTrue(
+            AjusteSupervisora.objects.filter(
+                cierre=cierre, tipo=TipoAjusteChoices.AGREGAR, detalle__icontains="Fondo"
+            ).exists()
+        )
+
+
+class RevisionBancoTests(TestCase):
+    """Verifica que Revisión de banco incluya pago móvil, transferencias y egresos."""
+
+    def setUp(self):
+        self.admin = _crear_usuario("rev_admin", superuser=True)
+        self.departamento = Departamento.objects.create(
+            nombre="Depto Rev", slug="depto-rev"
+        )
+        self.caja = Caja.objects.create(
+            departamento=self.departamento, nombre="Caja Rev", numero=11
+        )
+        self.cierre = CierreCaja.objects.create(
+            caja=self.caja,
+            fecha=timezone.localdate(),
+            turno="AM",
+            nombre_cajera="Ana Pérez",
+            usuario=self.admin,
+        )
+
+    def test_revision_banco_devuelve_pago_movil_transferencias_y_egresos(self):
+        pm = CierreTransaccion.objects.create(
+            cierre=self.cierre,
+            metodo_pago="PAGO_MOVIL",
+            banco="Banesco",
+            monto=Decimal("100.00"),
+            ref="111",
+        )
+        transf = CierreTransaccion.objects.create(
+            cierre=self.cierre,
+            metodo_pago="TRANSFERENCIA",
+            banco="Mercantil",
+            monto=Decimal("250.00"),
+            ref="222",
+        )
+        CierreTransaccion.objects.create(
+            cierre=self.cierre,
+            metodo_pago="EFECTIVO_BS",
+            monto=Decimal("50.00"),
+        )
+        EgresoCierre.objects.create(
+            cierre=self.cierre,
+            tipo="EGRESO",
+            banco="Banesco",
+            moneda="BS",
+            monto=Decimal("40.00"),
+            referencia="333",
+        )
+        egreso = EgresoCierre.objects.get(cierre=self.cierre, referencia="333")
+
+        self.client.force_login(self.admin)
+        resp = self.client.get(
+            reverse("cuadre_caja:revision_pago_movil", args=[self.cierre.id])
+        )
+        self.assertEqual(resp.status_code, 200)
+        datos = resp.json()
+        self.assertEqual(datos["cantidad"], 2)
+        self.assertEqual(datos["total"], 350.0)
+        self.assertEqual(
+            [t["metodo_pago"] for t in datos["transacciones"]],
+            ["PAGO_MOVIL", "TRANSFERENCIA"],
+        )
+        self.assertEqual(datos["cantidad_egresos"], 1)
+        self.assertEqual(datos["total_egresos"], 40.0)
+        self.assertEqual(datos["egresos"][0]["referencia"], "333")
+        self.assertEqual(datos["egresos"][0]["confirmado_banco"], "")
+
+        # También permite confirmar transferencias y vueltos de caja desde el modal.
+        conf_pm = self.client.post(
+            reverse("cuadre_caja:pago_movil_confirmar", args=[pm.id]),
+            {"confirmado": "SI"},
+        )
+        conf_transf = self.client.post(
+            reverse("cuadre_caja:pago_movil_confirmar", args=[transf.id]),
+            {"confirmado": "NO"},
+        )
+        conf_egreso = self.client.post(
+            reverse("cuadre_caja:egreso_cierre_confirmar", args=[egreso.id]),
+            {"confirmado": "SI"},
+        )
+        self.assertEqual(conf_pm.status_code, 200)
+        self.assertEqual(conf_transf.status_code, 200)
+        self.assertEqual(conf_egreso.status_code, 200)
+        transf.refresh_from_db()
+        egreso.refresh_from_db()
+        self.assertEqual(transf.confirmado_banco, "NO")
+        self.assertEqual(egreso.confirmado_banco, "SI")
+
+        # Mientras haya algún elemento en NO o pendiente, la fila no aparece en verde.
+        hist_pendiente = self.client.get(reverse("cuadre_caja:historial"))
+        self.assertEqual(hist_pendiente.status_code, 200)
+        self.assertNotContains(hist_pendiente, '<tr class="table-success">')
+
+        # Al confirmar todos en SI, la caja/turno se marca en verde en el historial.
+        self.client.post(
+            reverse("cuadre_caja:pago_movil_confirmar", args=[transf.id]),
+            {"confirmado": "SI"},
+        )
+        hist_verde = self.client.get(reverse("cuadre_caja:historial"))
+        self.assertEqual(hist_verde.status_code, 200)
+        self.assertContains(hist_verde, '<tr class="table-success">')
+        self.assertContains(hist_verde, "Banco revisado")
