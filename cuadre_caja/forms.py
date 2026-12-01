@@ -464,6 +464,63 @@ EgresoCierreFormSet = forms.inlineformset_factory(
 )
 
 
+class EgresoCierreAjusteForm(EgresoCierreForm):
+    """Fila editable de movimiento (egreso o salida) en el ajuste de cierre."""
+
+    TIPOS_AJUSTE_CHOICES = [
+        (TipoSalidaChoices.EGRESO, "Vuelto de caja (Egreso)"),
+        (TipoSalidaChoices.DEVOLUCION, "Salida"),
+    ]
+    TIPOS_LABELS = dict(EgresoCierre._meta.get_field("tipo").choices)
+
+    tipo = forms.ChoiceField(
+        label="Tipo",
+        required=True,
+        choices=TIPOS_AJUSTE_CHOICES,
+        widget=forms.Select(attrs={"class": "form-select form-select-sm"}),
+    )
+    moneda = forms.ChoiceField(
+        label="Moneda",
+        required=True,
+        choices=[
+            (MONEDA_BS, "Bs"),
+            (MONEDA_USD, "USD"),
+        ],
+        widget=forms.Select(attrs={"class": "form-select form-select-sm"}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        tipo_actual = (
+            self.data.get(self.add_prefix("tipo"))
+            if self.is_bound
+            else (self.initial.get("tipo") or getattr(self.instance, "tipo", ""))
+        )
+        choices = list(self.TIPOS_AJUSTE_CHOICES)
+        if tipo_actual and tipo_actual not in dict(choices):
+            choices.append(
+                (tipo_actual, self.TIPOS_LABELS.get(tipo_actual, tipo_actual))
+            )
+        self.fields["tipo"].choices = choices
+
+    def has_changed(self):
+        if self.instance and self.instance.pk:
+            return super(EgresoCierreForm, self).has_changed()
+        return super().has_changed()
+
+
+EgresoCierreAjusteFormSet = forms.inlineformset_factory(
+    CierreCaja,
+    EgresoCierre,
+    form=EgresoCierreAjusteForm,
+    extra=0,
+    max_num=1000,
+    can_delete=True,
+    min_num=0,
+    validate_min=False,
+)
+
+
 class EgresoGeneralForm(forms.ModelForm):
     """Registro independiente de un egreso, devolución o abono, con motivo.
 

@@ -93,7 +93,8 @@
         line-height: 1.4;
     }
 
-    .fila-transaccion.fila-eliminada {
+    .fila-transaccion.fila-eliminada,
+    .fila-egreso.fila-eliminada {
         opacity: 0.45;
         text-decoration: line-through;
     }
@@ -134,13 +135,14 @@
 
 <div class="alert alert-info border-0 shadow-sm mb-4">
     <i class="bi bi-info-circle-fill me-2"></i>
-    Ajusta las transacciones de este cierre con el mismo formulario del cuadre normal.
+    Ajusta las transacciones y movimientos (egresos y salidas) de este cierre con el mismo formulario del cuadre normal.
     Puedes añadir filas, editarlas y quitar las que no correspondan. Los totales se recalculan al guardar.
 </div>
 
-<form method="post" id="form-ajuste-transacciones" novalidate>
+<form method="post" id="form-ajuste-transacciones" enctype="multipart/form-data" novalidate>
     {% csrf_token %}
     {{ formset.management_form }}
+    {{ egresos_formset.management_form }}
 
     {% if errores_ajuste %}
     <div class="alert alert-danger shadow-sm mb-4">
@@ -357,60 +359,147 @@
             </div>
 
             <div class="card cc-card mt-4">
-                <div class="card-header bg-white py-3">
-                    <h5 class="mb-0 fw-bold"><i class="bi bi-arrow-up-right-circle me-2 text-danger"></i>Egresos y salidas ({{ egresos|length }})</h5>
+                <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <div>
+                        <h5 class="mb-0 fw-bold"><i class="bi bi-arrow-up-right-circle me-2 text-danger"></i>Movimientos de caja: egresos y salidas (<span id="contador-egresos">{{ egresos|length }}</span>)</h5>
+                        <small class="text-muted">Vuelto de caja (Egreso) resta del total en Bs; Salida es informativa.</small>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-danger" id="btn-agregar-egreso">
+                        <i class="bi bi-plus-lg me-1"></i> Añadir movimiento
+                    </button>
                 </div>
                 <div class="card-body p-0">
+                    {% if egresos_formset.non_form_errors %}
+                    <div class="alert alert-danger m-3 py-2 small">
+                        {% for error in egresos_formset.non_form_errors %}<div>{{ error }}</div>{% endfor %}
+                    </div>
+                    {% endif %}
                     <div class="table-responsive">
                         <table class="table table-sm align-middle mb-0">
                             <thead class="table-light">
                                 <tr>
-                                    <th>#</th>
-                                    <th>Tipo</th>
-                                    <th>Cédula</th>
-                                    <th>Teléfono</th>
-                                    <th>Banco</th>
-                                    <th>Moneda</th>
-                                    <th class="text-end">Monto</th>
-                                    <th>Referencia</th>
-                                    <th>Afecta total</th>
-                                    <th>Imagen</th>
+                                    <th style="min-width: 155px;">Tipo</th>
+                                    <th style="min-width: 115px;">Cédula</th>
+                                    <th style="min-width: 120px;">Teléfono</th>
+                                    <th style="min-width: 135px;">Banco</th>
+                                    <th style="min-width: 85px;">Moneda</th>
+                                    <th class="text-end" style="min-width: 110px;">Monto</th>
+                                    <th style="min-width: 120px;">Referencia</th>
+                                    <th style="min-width: 150px;">Imagen</th>
+                                    <th class="text-center" style="width: 56px;">Quitar</th>
                                 </tr>
                             </thead>
-                            <tbody>
-                                {% for e in egresos %}
-                                <tr>
-                                    <td>{{ forloop.counter }}</td>
-                                    <td>{{ e.get_tipo_display }}</td>
-                                    <td>{{ e.cedula|default:"-" }}</td>
-                                    <td>{{ e.telefono|default:"-" }}</td>
-                                    <td>{{ e.banco|default:"-" }}</td>
-                                    <td>{% if e.moneda == 'USD' %}USD{% else %}Bs{% endif %}</td>
-                                    <td class="text-end monto">{{ e.monto|floatformat:2 }}</td>
-                                    <td>{{ e.referencia|default:"-" }}</td>
+                            <tbody id="cuerpo-egresos-ajuste">
+                                {% for eform in egresos_formset %}
+                                <tr class="fila-egreso{% if eform.DELETE.value %} fila-eliminada{% endif %}">
                                     <td>
-                                        {% if e.es_vuelto %}
-                                            <span class="badge bg-danger">Resta</span>
-                                        {% elif e.es_ingreso_adicional %}
-                                            <span class="badge bg-primary">Suma</span>
-                                        {% else %}
-                                            <span class="badge bg-secondary">Informativo</span>
-                                        {% endif %}
+                                        {{ eform.id }}
+                                        {{ eform.tipo }}
+                                        {% for error in eform.tipo.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
                                     </td>
                                     <td>
-                                        {% if e.imagen %}
-                                            <a href="{{ e.imagen.url }}" target="_blank" rel="noopener"><i class="bi bi-image"></i> Ver</a>
-                                        {% else %}-{% endif %}
+                                        {{ eform.cedula }}
+                                        {% for error in eform.cedula.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                                    </td>
+                                    <td>
+                                        {{ eform.telefono }}
+                                        {% for error in eform.telefono.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                                    </td>
+                                    <td>
+                                        {{ eform.banco }}
+                                        {% for error in eform.banco.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                                    </td>
+                                    <td>
+                                        {{ eform.moneda }}
+                                        {% for error in eform.moneda.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                                    </td>
+                                    <td>
+                                        {{ eform.monto }}
+                                        {% for error in eform.monto.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                                    </td>
+                                    <td>
+                                        {{ eform.referencia }}
+                                        {% for error in eform.referencia.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                                    </td>
+                                    <td>
+                                        {% if eform.instance.pk and eform.instance.imagen %}
+                                        <div class="mb-1 small">
+                                            <a href="{{ eform.instance.imagen.url }}" target="_blank" rel="noopener"><i class="bi bi-image"></i> Ver actual</a>
+                                        </div>
+                                        {% endif %}
+                                        <input type="file" name="{{ eform.imagen.html_name }}" class="form-control form-control-sm" accept="image/*">
+                                        {% for error in eform.imagen.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                                    </td>
+                                    <td class="text-center">
+                                        <span style="display:none;">{{ eform.DELETE }}</span>
+                                        <button type="button"
+                                                class="btn btn-sm {% if eform.DELETE.value %}btn-outline-secondary{% else %}btn-outline-danger{% endif %} btn-quitar-egreso"
+                                                title="{% if eform.DELETE.value %}Restaurar este movimiento{% else %}Quitar este movimiento{% endif %}">
+                                            <i class="bi bi-trash"></i>
+                                        </button>
                                     </td>
                                 </tr>
                                 {% empty %}
-                                <tr><td colspan="10" class="text-center text-muted py-3">Sin egresos registrados.</td></tr>
+                                <tr id="fila-sin-egresos">
+                                    <td colspan="9" class="text-center text-muted py-3">Sin egresos ni salidas registrados.</td>
+                                </tr>
                                 {% endfor %}
                             </tbody>
                         </table>
                     </div>
                 </div>
             </div>
+
+            {# ── Plantilla de nueva fila de movimiento (egreso o salida) ── #}
+            <template id="plantilla-fila-egreso">
+                <tr class="fila-egreso">
+                    <td>
+                        <input type="hidden" name="egresos-__prefix__-id" value="">
+                        <select name="egresos-__prefix__-tipo" class="form-select form-select-sm">
+                            {% for val, lbl in egresos_tipos_choices %}<option value="{{ val }}">{{ lbl }}</option>{% endfor %}
+                        </select>
+                    </td>
+                    <td>
+                        <input type="text" name="egresos-__prefix__-cedula" class="form-control form-control-sm"
+                               placeholder="V-12345678" maxlength="20">
+                    </td>
+                    <td>
+                        <input type="text" name="egresos-__prefix__-telefono" class="form-control form-control-sm"
+                               placeholder="0414-1234567" maxlength="30">
+                    </td>
+                    <td>
+                        <select name="egresos-__prefix__-banco" class="form-select form-select-sm">
+                            {% for val, lbl in bancos_choices %}<option value="{{ val }}">{{ lbl }}</option>{% endfor %}
+                        </select>
+                    </td>
+                    <td>
+                        <select name="egresos-__prefix__-moneda" class="form-select form-select-sm">
+                            <option value="BS" selected>Bs</option>
+                            <option value="USD">USD</option>
+                        </select>
+                    </td>
+                    <td>
+                        <input type="number" name="egresos-__prefix__-monto" class="form-control form-control-sm text-end"
+                               step="0.01" min="0" placeholder="0.00" value="">
+                    </td>
+                    <td>
+                        <input type="text" name="egresos-__prefix__-referencia" class="form-control form-control-sm"
+                               placeholder="Nro. de referencia" maxlength="100" inputmode="numeric"
+                               oninput="this.value=this.value.replace(/\D/g,'')">
+                    </td>
+                    <td>
+                        <input type="file" name="egresos-__prefix__-imagen" class="form-control form-control-sm" accept="image/*">
+                    </td>
+                    <td class="text-center">
+                        <span style="display:none;">
+                            <input type="checkbox" name="egresos-__prefix__-DELETE">
+                        </span>
+                        <button type="button" class="btn btn-sm btn-outline-danger btn-quitar-egreso" title="Quitar este movimiento">
+                            <i class="bi bi-trash"></i>
+                        </button>
+                    </td>
+                </tr>
+            </template>
 
             <div class="card cc-card mt-4">
                 <div class="card-body">
@@ -611,6 +700,11 @@
         const form = document.getElementById('form-ajuste-transacciones');
         const plantilla = document.getElementById('plantilla-fila-transaccion');
         const totalForms = document.querySelector('input[name="transacciones-TOTAL_FORMS"]');
+        const plantillaEgreso = document.getElementById('plantilla-fila-egreso');
+        const totalEgresosForms = document.querySelector('input[name="egresos-TOTAL_FORMS"]');
+        const cuerpoEgresos = document.getElementById('cuerpo-egresos-ajuste');
+        const btnAgregarEgreso = document.getElementById('btn-agregar-egreso');
+        const contadorEgresos = document.getElementById('contador-egresos');
         if (!form || !plantilla || !totalForms) return;
 
         function numero(valor) {
@@ -708,24 +802,85 @@
             });
         });
 
+        function actualizarContadorEgresos() {
+            if (!cuerpoEgresos || !contadorEgresos) return;
+            let activas = 0;
+            cuerpoEgresos.querySelectorAll('tr.fila-egreso').forEach(function (fila) {
+                const eliminar = fila.querySelector('input[name$="-DELETE"]');
+                if (!eliminar || !eliminar.checked) activas += 1;
+            });
+            contadorEgresos.textContent = activas;
+        }
+
+        function alternarEliminacionEgreso(boton) {
+            const fila = boton.closest('tr.fila-egreso');
+            if (!fila) return;
+            const eliminar = fila.querySelector('input[name$="-DELETE"]');
+            if (!eliminar) return;
+
+            const alternar = function () {
+                eliminar.checked = !eliminar.checked;
+                fila.classList.toggle('fila-eliminada', eliminar.checked);
+                boton.title = eliminar.checked ? 'Restaurar este movimiento' : 'Quitar este movimiento';
+                boton.classList.toggle('btn-outline-secondary', eliminar.checked);
+                boton.classList.toggle('btn-outline-danger', !eliminar.checked);
+                actualizarContadorEgresos();
+            };
+
+            if (!eliminar.checked) {
+                Swal.fire({
+                    title: '¿Eliminar este movimiento?',
+                    html: '<p class="mb-0">El movimiento se quitará del cierre al guardar los cambios. ¿Estás seguro de que quieres eliminarlo?</p>',
+                    icon: 'warning',
+                    showCancelButton: true,
+                    confirmButtonText: 'Sí, eliminar',
+                    cancelButtonText: 'Cancelar',
+                    confirmButtonColor: '#dc3545',
+                    cancelButtonColor: '#6c757d',
+                    reverseButtons: true
+                }).then(function (resultado) {
+                    if (resultado.isConfirmed) alternar();
+                });
+                return;
+            }
+            alternar();
+        }
+
+        if (btnAgregarEgreso && plantillaEgreso && totalEgresosForms && cuerpoEgresos) {
+            btnAgregarEgreso.addEventListener('click', function () {
+                const vacia = document.getElementById('fila-sin-egresos');
+                if (vacia) vacia.remove();
+
+                const indice = parseInt(totalEgresosForms.value, 10) || 0;
+                const fila = plantillaEgreso.innerHTML.replace(/__prefix__/g, indice);
+                cuerpoEgresos.insertAdjacentHTML('beforeend', fila);
+                totalEgresosForms.value = indice + 1;
+                actualizarContadorEgresos();
+            });
+        }
+
         form.addEventListener('click', function (e) {
             const boton = e.target.closest('.btn-quitar-fila');
             if (boton) alternarEliminacion(boton);
+            const botonEgreso = e.target.closest('.btn-quitar-egreso');
+            if (botonEgreso) alternarEliminacionEgreso(botonEgreso);
         });
 
         form.addEventListener('input', recalcular);
         form.addEventListener('change', recalcular);
 
         form.addEventListener('submit', function (e) {
-            const marcadas = form.querySelectorAll('input[name$="-DELETE"]:checked').length;
-            if (marcadas && !window.confirm(
-                'Se quitarán ' + marcadas + ' transacción(es) del cierre. ¿Continuar?'
+            const marcadas = form.querySelectorAll('tr.fila-transaccion input[name$="-DELETE"]:checked').length;
+            const egresosMarcados = form.querySelectorAll('tr.fila-egreso input[name$="-DELETE"]:checked').length;
+            if ((marcadas || egresosMarcados) && !window.confirm(
+                'Se quitarán ' + marcadas + ' transacción(es) y ' + egresosMarcados + ' movimiento(s) del cierre. ¿Continuar?'
             )) {
                 e.preventDefault();
             }
         });
 
         recalcular();
+        actualizarContadorEgresos();
     });
 </script>
 {% endblock %}

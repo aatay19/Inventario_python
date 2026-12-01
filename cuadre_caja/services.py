@@ -534,23 +534,25 @@ def aplicar_ajuste_cierre(
     usuario: User,
     motivo: str,
     formset,
+    egresos_formset=None,
 ) -> CierreCaja:
     """Aplica un ajuste de supervisora a una sesión abierta o cerrada.
 
     Pasos dentro de transaction.atomic():
       1. select_for_update() sobre el CierreCaja.
       2. Validación de estado: rechaza si el cierre está aprobado y el usuario no es admin/soporte.
-      3. Guarda el formset (agrega, edita o elimina CierreTransaccion).
+      3. Guarda el formset de transacciones y, si se envía, el de movimientos (egresos/salidas).
       4. Registra las NovedadCierre por transacciones eliminadas.
       5. Recalcula total_bs y total_usd desde las transacciones vigentes.
       6. Crea un AjusteSupervisora (append-only) por cada operación realizada.
       7. Anota el ajuste en las observaciones del cierre.
 
     Args:
-        cierre_id: PK del CierreCaja a ajustar.
-        usuario:   usuario que realiza el ajuste.
-        motivo:    texto obligatorio que describe el motivo del ajuste.
-        formset:   CierreTransaccionAjusteFormSet ya validado (.is_valid() == True).
+        cierre_id:       PK del CierreCaja a ajustar.
+        usuario:         usuario que realiza el ajuste.
+        motivo:          texto obligatorio que describe el motivo del ajuste.
+        formset:         CierreTransaccionAjusteFormSet ya validado (.is_valid() == True).
+        egresos_formset: EgresoCierreAjusteFormSet opcional ya validado.
 
     Returns:
         El CierreCaja actualizado.
@@ -567,6 +569,9 @@ def aplicar_ajuste_cierre(
     if not formset.is_valid():
         raise DatosInvalidosError("El formulario de ajuste contiene errores.")
 
+    if egresos_formset is not None and not egresos_formset.is_valid():
+        raise DatosInvalidosError("El formulario de movimientos contiene errores.")
+
     with transaction.atomic():
         # 1. Lock y recarga del cierre.
         cierre = (
@@ -578,20 +583,37 @@ def aplicar_ajuste_cierre(
         # 2. Validación de estado (dentro del lock).
         _validar_cierre_ajustable(cierre, usuario)
 
-        # 3. Identificar eliminadas antes de que el formset las borre.
+        # 3. Identificar eliminadas antes de que los formsets las borren.
         eliminadas = [
             form.instance
             for form in formset.deleted_forms
             if form.instance and form.instance.pk
         ]
+        egresos_eliminados = (
+            [
+                form.instance
+                for form in egresos_formset.deleted_forms
+                if form.instance and form.instance.pk
+            ]
+            if egresos_formset is not None
+            else []
+        )
 
-        # 4. Guardar el formset (escribe en CierreTransaccion).
+        # 4. Guardar los formsets (CierreTransaccion y EgresoCierre).
         formset.save()
         nuevas = list(formset.new_objects)
         for transaccion in nuevas:
             transaccion.creado_por = usuario
         if nuevas:
             CierreTransaccion.objects.bulk_update(nuevas, ["creado_por"])
+
+        if egresos_formset is not None:
+            egresos_formset.save()
+            nuevos_egresos = list(egresos_formset.new_objects)
+            for egreso in nuevos_egresos:
+                egreso.creado_por = usuario
+            if nuevos_egresos:
+                EgresoCierre.objects.bulk_update(nuevos_egresos, ["creado_por"])
 
         # 5. Registrar novedades de las transacciones eliminadas.
         _registrar_novedades(cierre, usuario, eliminadas)
@@ -600,10 +622,24 @@ def aplicar_ajuste_cierre(
         _recalcular_totales(cierre)
 
         # 7. Crear registros de auditoría append-only.
-        _crear_registros_auditoria(cierre, usuario, motivo, formset, eliminadas)
+        _crear_registros_auditoria(
+            cierre,
+            usuario,
+            motivo,
+            formset,
+            eliminadas,
+            egresos_formset=egresos_formset,
+            egresos_eliminados=egresos_eliminados,
+        )
 
         # 8. Anotar en observaciones (compatibilidad con la vista de detalle).
-        _anotar_observaciones(cierre, usuario, motivo, formset)
+        _anotar_observaciones(
+            cierre,
+            usuario,
+            motivo,
+            formset,
+            egresos_formset=egresos_formset,
+        )
 
         # 9. Nueva revisión para que el polling detecte el ajuste.
         cierre.revision = (cierre.revision or 0) + 1
@@ -712,12 +748,51 @@ def _recalcular_totales(cierre: CierreCaja) -> None:
     cierre.save(update_fields=["total_bs", "total_usd"])
 
 
+_CAMPOS_AUDITORIA_TRANSACCION = (
+    "metodo_pago",
+    "banco",
+    "monto",
+    "ref",
+    "notas",
+    "confirmado_banco",
+)
+_CAMPOS_AUDITORIA_EGRESO = (
+    "tipo",
+    "cedula",
+    "telefono",
+    "banco",
+    "moneda",
+    "monto",
+    "referencia",
+    "imagen",
+)
+
+
+def _campos_cambiados_form(form, campos) -> list[str]:
+    cambiados = []
+    for nombre in campos:
+        if nombre not in form.fields:
+            continue
+        if nombre == "imagen":
+            if form.files.get(form.add_prefix("imagen")) or form.cleaned_data.get("imagen") is False:
+                cambiados.append(nombre)
+            continue
+        if str(form.initial.get(nombre) or "").strip() != str(
+            form.cleaned_data.get(nombre) or ""
+        ).strip():
+            cambiados.append(nombre)
+    return cambiados
+
+
 def _crear_registros_auditoria(
     cierre: CierreCaja,
     usuario: User,
     motivo: str,
     formset,
     eliminadas: list,
+    *,
+    egresos_formset=None,
+    egresos_eliminados: list = (),
 ) -> None:
     """Crea un AjusteSupervisora (append-only) por cada operación del ajuste."""
     registros = []
@@ -739,14 +814,7 @@ def _crear_registros_auditoria(
     for form in formset.initial_forms:
         if form in formset.deleted_forms:
             continue
-        campos_cambiados = []
-        for nombre in ("metodo_pago", "banco", "monto", "ref", "notas", "confirmado_banco"):
-            if nombre not in form.fields:
-                continue
-            if str(form.initial.get(nombre) or "").strip() != str(
-                form.cleaned_data.get(nombre) or ""
-            ).strip():
-                campos_cambiados.append(nombre)
+        campos_cambiados = _campos_cambiados_form(form, _CAMPOS_AUDITORIA_TRANSACCION)
         if campos_cambiados:
             registros.append(
                 AjusteSupervisora(
@@ -775,6 +843,53 @@ def _crear_registros_auditoria(
             )
         )
 
+    if egresos_formset is not None:
+        for obj in egresos_formset.new_objects:
+            registros.append(
+                AjusteSupervisora(
+                    cierre=cierre,
+                    usuario=usuario,
+                    tipo=TipoAjusteChoices.AGREGAR,
+                    motivo=motivo,
+                    detalle=(
+                        f"Movimiento ({obj.get_tipo_display()}): {obj.moneda} {obj.monto} | "
+                        f"Banco: {obj.banco} | Ref: {obj.referencia}"
+                    ),
+                )
+            )
+
+        for form in egresos_formset.initial_forms:
+            if form in egresos_formset.deleted_forms:
+                continue
+            campos_cambiados = _campos_cambiados_form(form, _CAMPOS_AUDITORIA_EGRESO)
+            if campos_cambiados:
+                registros.append(
+                    AjusteSupervisora(
+                        cierre=cierre,
+                        usuario=usuario,
+                        tipo=TipoAjusteChoices.EDITAR,
+                        motivo=motivo,
+                        detalle=(
+                            f"Movimiento #{form.instance.pk} ({form.instance.get_tipo_display()}) | "
+                            f"Campos modificados: {', '.join(campos_cambiados)}"
+                        ),
+                    )
+                )
+
+        for obj in egresos_eliminados:
+            registros.append(
+                AjusteSupervisora(
+                    cierre=cierre,
+                    usuario=usuario,
+                    tipo=TipoAjusteChoices.ELIMINAR,
+                    motivo=motivo,
+                    detalle=(
+                        f"Movimiento ({obj.get_tipo_display()}): {obj.moneda} {obj.monto} | "
+                        f"Banco: {obj.banco} | Ref: {obj.referencia}"
+                    ),
+                )
+            )
+
     if registros:
         AjusteSupervisora.objects.bulk_create(registros)
 
@@ -784,6 +899,8 @@ def _anotar_observaciones(
     usuario: User,
     motivo: str,
     formset,
+    *,
+    egresos_formset=None,
 ) -> None:
     """Añade una nota de texto a las observaciones del cierre (compatibilidad)."""
     agregadas = len(formset.new_objects)
@@ -792,26 +909,37 @@ def _anotar_observaciones(
         1
         for form in formset.initial_forms
         if form not in formset.deleted_forms
-        and any(
-            nombre in form.fields
-            and str(form.initial.get(nombre) or "").strip()
-            != str(form.cleaned_data.get(nombre) or "").strip()
-            for nombre in ("metodo_pago", "banco", "monto", "ref", "notas", "confirmado_banco")
+        and bool(_campos_cambiados_form(form, _CAMPOS_AUDITORIA_TRANSACCION))
+    )
+    mov_agregados = len(egresos_formset.new_objects) if egresos_formset is not None else 0
+    mov_quitados = len(egresos_formset.deleted_objects) if egresos_formset is not None else 0
+    mov_editados = (
+        sum(
+            1
+            for form in egresos_formset.initial_forms
+            if form not in egresos_formset.deleted_forms
+            and bool(_campos_cambiados_form(form, _CAMPOS_AUDITORIA_EGRESO))
         )
+        if egresos_formset is not None
+        else 0
     )
 
-    if not (agregadas or editadas or quitadas):
+    total_agregados = agregadas + mov_agregados
+    total_editados = editadas + mov_editados
+    total_quitados = quitadas + mov_quitados
+
+    if not (total_agregados or total_editados or total_quitados):
         return
 
     ahora = timezone.localtime(timezone.now()).strftime("%d/%m/%Y %H:%M")
     usuario_nombre = usuario.get_full_name() or usuario.get_username()
     partes = []
-    if agregadas:
-        partes.append(f"{agregadas} agregada(s)")
-    if editadas:
-        partes.append(f"{editadas} editada(s)")
-    if quitadas:
-        partes.append(f"{quitadas} quitada(s)")
+    if total_agregados:
+        partes.append(f"{total_agregados} agregado(s)")
+    if total_editados:
+        partes.append(f"{total_editados} editado(s)")
+    if total_quitados:
+        partes.append(f"{total_quitados} quitado(s)")
 
     nota = (
         f"[AJUSTE {ahora}] {usuario_nombre}: "

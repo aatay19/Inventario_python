@@ -8,9 +8,14 @@
         <h1 class="cc-title mb-1">Novedades</h1>
         <p class="text-muted mb-0">Transacciones eliminadas del cuadre que tenían monto y/o referencia.</p>
     </div>
-    <span class="cc-chip bg-danger-subtle text-danger-emphasis">
-        <i class="bi bi-exclamation-triangle me-1"></i> {{ total_novedades }} novedad{{ total_novedades|pluralize:"es" }}
-    </span>
+    <div class="d-flex flex-wrap gap-2">
+        <span class="cc-chip bg-danger-subtle text-danger-emphasis">
+            <i class="bi bi-exclamation-triangle me-1"></i> {{ total_novedades }} novedad{{ total_novedades|pluralize:"es" }}
+        </span>
+        <span class="cc-chip bg-warning-subtle text-warning-emphasis">
+            <i class="bi bi-sliders me-1"></i> {{ total_ajustes }} ajuste{{ total_ajustes|pluralize:"s" }} de caja
+        </span>
+    </div>
 </div>
 
 <div class="card cc-card mb-4">
@@ -71,6 +76,7 @@
                         <th>Referencia</th>
                         <th>Notas</th>
                         <th>Eliminada por</th>
+                        <th>Caja ajustada</th>
                         <th>Fecha</th>
                         <th></th>
                     </tr>
@@ -93,6 +99,15 @@
                                 {{ novedad.usuario.get_full_name|default:novedad.usuario.username }}
                             {% else %}
                                 —
+                            {% endif %}
+                        </td>
+                        <td class="text-nowrap">
+                            {% if novedad.cierre_total_ajustes %}
+                                <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">
+                                    <i class="bi bi-sliders me-1"></i>Sí ({{ novedad.cierre_total_ajustes }})
+                                </span>
+                            {% else %}
+                                <span class="badge bg-light text-muted border">No</span>
                             {% endif %}
                         </td>
                         <td class="text-nowrap">{{ novedad.creado_en|date:"d/m/Y H:i" }}</td>
@@ -141,4 +156,67 @@
     </ul>
 </nav>
 {% endif %}
+
+<div class="card cc-card mt-4 border-start border-4 border-warning">
+    <div class="card-header bg-white border-0 pt-3 px-3 px-lg-4 d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div>
+            <h5 class="mb-0 fw-bold">
+                <i class="bi bi-sliders me-2 text-warning"></i>Cajas ajustadas (Auditoría)
+            </h5>
+            <p class="small text-muted mb-0">Historial de ajustes realizados por supervisora o administración.</p>
+        </div>
+        <span class="badge bg-warning-subtle text-warning-emphasis">{{ total_ajustes }} registro{{ total_ajustes|pluralize:"s" }}</span>
+    </div>
+    <div class="card-body px-3 px-lg-4 pb-3">
+        {% if ajustes_recientes %}
+        <div class="table-responsive">
+            <table class="table table-sm table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Fecha cierre</th>
+                        <th>Caja</th>
+                        <th>Tipo</th>
+                        <th>Motivo</th>
+                        <th>Detalle</th>
+                        <th>Ajustado por</th>
+                        <th>Fecha ajuste</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for ajuste in ajustes_recientes %}
+                    <tr>
+                        <td class="text-nowrap">{{ ajuste.cierre.fecha|date:"d/m/Y" }}</td>
+                        <td>
+                            {{ ajuste.cierre.caja.departamento.nombre }}
+                            · {{ ajuste.cierre.caja.nombre }}
+                            ({{ ajuste.cierre.get_turno_display }})
+                        </td>
+                        <td><span class="badge bg-warning-subtle text-warning-emphasis">{{ ajuste.get_tipo_display }}</span></td>
+                        <td>{{ ajuste.motivo }}</td>
+                        <td class="small text-muted">{{ ajuste.detalle }}</td>
+                        <td>
+                            {% if ajuste.usuario %}
+                                {{ ajuste.usuario.get_full_name|default:ajuste.usuario.username }}
+                            {% else %}
+                                Sistema
+                            {% endif %}
+                        </td>
+                        <td class="text-nowrap">{{ ajuste.creado_en|date:"d/m/Y H:i" }}</td>
+                        <td class="text-nowrap">
+                            <a href="{% url 'cuadre_caja:cierre_detalle' ajuste.cierre_id %}"
+                               class="btn btn-sm btn-outline-primary" title="Ver comprobante">
+                                <i class="bi bi-eye"></i>
+                            </a>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="text-muted mb-0 small">No hay ajustes de caja registrados para los filtros seleccionados.</p>
+        {% endif %}
+    </div>
+</div>
 {% endblock %}

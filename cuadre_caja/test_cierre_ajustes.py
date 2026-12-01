@@ -611,6 +611,136 @@ class AjustesSupervisoraTests(TestCase):
         self.assertIn("'SI' a 'NO'", ajustes[1].detalle)
         self.assertIn("'NO' a 'SI'", ajustes[2].detalle)
 
+    def test_ajuste_agrega_edita_y_elimina_movimientos_egreso_y_salida(self):
+        egreso_existente = EgresoCierre.objects.create(
+            cierre=self.cierre,
+            tipo="EGRESO",
+            cedula="V-12345678",
+            banco="Banesco",
+            moneda="BS",
+            monto=Decimal("10.00"),
+            referencia="1111",
+        )
+        salida_existente = EgresoCierre.objects.create(
+            cierre=self.cierre,
+            tipo="DEVOLUCION",
+            moneda="BS",
+            monto=Decimal("15.00"),
+            referencia="2222",
+        )
+        self.client.force_login(self.supervisor)
+
+        # GET muestra la tabla editable de movimientos.
+        get_resp = self.client.get(
+            reverse("cuadre_caja:cierre_ajustar", args=[self.cierre.id])
+        )
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertContains(get_resp, "egresos-TOTAL_FORMS")
+        self.assertContains(get_resp, "btn-agregar-egreso")
+
+        # POST: edita el egreso (10 -> 20), elimina la salida, agrega un nuevo egreso (5) y una salida (8).
+        datos = _post_ajuste(self.cierre, "Ajuste de movimientos de caja")
+        datos.update(_management("egresos", 4, initial=2, max_num=1000))
+        datos.update(
+            {
+                "egresos-0-id": str(egreso_existente.pk),
+                "egresos-0-tipo": "EGRESO",
+                "egresos-0-cedula": "V-12345678",
+                "egresos-0-telefono": "",
+                "egresos-0-banco": "Banesco",
+                "egresos-0-moneda": "BS",
+                "egresos-0-monto": "20.00",
+                "egresos-0-referencia": "1111",
+                "egresos-1-id": str(salida_existente.pk),
+                "egresos-1-tipo": "DEVOLUCION",
+                "egresos-1-cedula": "",
+                "egresos-1-telefono": "",
+                "egresos-1-banco": "",
+                "egresos-1-moneda": "BS",
+                "egresos-1-monto": "15.00",
+                "egresos-1-referencia": "2222",
+                "egresos-1-DELETE": "on",
+                "egresos-2-tipo": "EGRESO",
+                "egresos-2-cedula": "V-99999999",
+                "egresos-2-telefono": "04141234567",
+                "egresos-2-banco": "Mercantil",
+                "egresos-2-moneda": "BS",
+                "egresos-2-monto": "5.00",
+                "egresos-2-referencia": "3333",
+                "egresos-3-tipo": "DEVOLUCION",
+                "egresos-3-cedula": "",
+                "egresos-3-telefono": "",
+                "egresos-3-banco": "",
+                "egresos-3-moneda": "BS",
+                "egresos-3-monto": "8.00",
+                "egresos-3-referencia": "4444",
+            }
+        )
+
+        post_resp = self.client.post(
+            reverse("cuadre_caja:cierre_ajustar", args=[self.cierre.id]),
+            datos,
+        )
+        self.assertEqual(post_resp.status_code, 302)
+
+        self.cierre.refresh_from_db()
+        self.assertFalse(EgresoCierre.objects.filter(pk=salida_existente.pk).exists())
+        egreso_existente.refresh_from_db()
+        self.assertEqual(egreso_existente.monto, Decimal("20.00"))
+        # Vueltos que restan: 20.00 + 5.00 = 25.00 (la salida de 8.00 es informativa).
+        self.assertEqual(self.cierre.total_vueltos_bs, Decimal("25.00"))
+        # fondo_caja_bs = 50.00 - 25.00 vueltos = 25.00
+        self.assertEqual(self.cierre.total_equivalente_bs, Decimal("25.00"))
+
+        ajustes = list(
+            AjusteSupervisora.objects.filter(cierre=self.cierre).order_by("id")
+        )
+        tipos = [a.tipo for a in ajustes]
+        self.assertIn(TipoAjusteChoices.AGREGAR, tipos)
+        self.assertIn(TipoAjusteChoices.EDITAR, tipos)
+        self.assertIn(TipoAjusteChoices.ELIMINAR, tipos)
+        self.assertTrue(any("Movimiento" in a.detalle for a in ajustes))
+
+    def test_novedades_muestra_si_la_caja_fue_ajustada_o_no(self):
+        cierre_sin_ajuste = CierreCaja.objects.create(
+            caja=self.caja,
+            fecha=timezone.localdate(),
+            turno="AM",
+            nombre_cajera="María López",
+            usuario=self.supervisor,
+        )
+        NovedadCierre.objects.create(
+            cierre=cierre_sin_ajuste,
+            metodo_pago="EFECTIVO_BS",
+            monto=Decimal("25.00"),
+            ref="SIN01",
+            usuario=self.supervisor,
+        )
+        NovedadCierre.objects.create(
+            cierre=self.cierre,
+            metodo_pago="PAGO_MOVIL",
+            monto=Decimal("40.00"),
+            ref="CON01",
+            usuario=self.supervisor,
+        )
+        AjusteSupervisora.objects.create(
+            cierre=self.cierre,
+            usuario=self.supervisor,
+            tipo=TipoAjusteChoices.EDITAR,
+            motivo="Corrección verificada",
+            detalle="Transacción #1 | Campos modificados: monto",
+        )
+
+        self.client.force_login(self.supervisor)
+        resp = self.client.get(reverse("cuadre_caja:novedades"))
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Caja ajustada")
+        self.assertContains(resp, "Sí (1)")
+        self.assertContains(resp, ">No<")
+        self.assertContains(resp, "Cajas ajustadas (Auditoría)")
+        self.assertContains(resp, "Corrección verificada")
+
 
 # ──────────────────────────────────────────────────────────────────────────────
 # 3. Rechazo cuando la caja ya está cerrada

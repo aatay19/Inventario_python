@@ -25,6 +25,7 @@ from .forms import (
     CierreCajaForm,
     CierreHistorialFiltroForm,
     DepartamentoForm,
+    EgresoCierreAjusteFormSet,
     EgresoGeneralForm,
     EgresoCierreForm,
     EgresoCierreFormSet,
@@ -2326,8 +2327,20 @@ def cierre_ajustar(request, cierre_id):
             prefix="transacciones",
             form_kwargs=form_kwargs,
         )
+        tiene_egresos_post = "egresos-TOTAL_FORMS" in request.POST
+        egresos_formset = (
+            EgresoCierreAjusteFormSet(
+                request.POST,
+                request.FILES,
+                instance=cierre,
+                prefix="egresos",
+            )
+            if tiene_egresos_post
+            else None
+        )
         motivo_valido = motivo_form.is_valid()
-        if formset.is_valid() and motivo_valido:
+        egresos_valido = egresos_formset.is_valid() if egresos_formset is not None else True
+        if formset.is_valid() and egresos_valido and motivo_valido:
             motivo = motivo_form.cleaned_data["motivo"]
             try:
                 aplicar_ajuste_cierre(
@@ -2335,10 +2348,11 @@ def cierre_ajustar(request, cierre_id):
                     usuario=request.user,
                     motivo=motivo,
                     formset=formset,
+                    egresos_formset=egresos_formset,
                 )
                 messages.success(
                     request,
-                    "Transacciones ajustadas correctamente. Los totales del cierre se recalcularon.",
+                    "Ajuste guardado correctamente. Los totales del cierre se recalcularon.",
                 )
                 return redirect("cuadre_caja:cierre_ajustar", cierre_id=cierre.id)
             except CajaError as exc:
@@ -2357,6 +2371,8 @@ def cierre_ajustar(request, cierre_id):
                 errores_ajuste = ["El motivo del ajuste es obligatorio."]
             else:
                 errores_ajuste = _errores_formset_ajuste(formset)
+                if egresos_formset is not None and not egresos_valido:
+                    errores_ajuste.extend(_errores_formset_ajuste(egresos_formset))
             detalle = " | ".join(errores_ajuste) if errores_ajuste else "Errores desconocidos en el formulario."
             messages.error(
                 request,
@@ -2364,12 +2380,21 @@ def cierre_ajustar(request, cierre_id):
             )
         # Se recarga para mostrar los datos vigentes junto a los errores.
         cierre = _obtener_cierre_completo(cierre_id)
+        if egresos_formset is None:
+            egresos_formset = EgresoCierreAjusteFormSet(
+                instance=cierre,
+                prefix="egresos",
+            )
     else:
         motivo_form = AjusteMotivoForm()
         formset = CierreTransaccionAjusteFormSet(
             instance=cierre,
             prefix="transacciones",
             form_kwargs=form_kwargs,
+        )
+        egresos_formset = EgresoCierreAjusteFormSet(
+            instance=cierre,
+            prefix="egresos",
         )
 
     # Historial de ajustes de este cierre (append-only)
@@ -2380,15 +2405,19 @@ def cierre_ajustar(request, cierre_id):
     contexto.update(
         {
             "formset": formset,
+            "egresos_formset": egresos_formset,
             "motivo_form": motivo_form,
             "puede_confirmar": puede_confirmar,
             "cierre_aprobado": cierre_aprobado,
             "tarjetas_metodo": tarjetas,
             "transacciones_total_forms": transacciones_total_forms,
             "transacciones_initial_forms": formset.initial_form_count(),
+            "egresos_total_forms": egresos_formset.total_form_count(),
+            "egresos_initial_forms": egresos_formset.initial_form_count(),
             "filas_bs": contexto["distribucion_bs"],
             "filas_usd": contexto["distribucion_usd"],
             "bancos_choices": BANCOS_CHOICES,
+            "egresos_tipos_choices": EgresoCierreAjusteFormSet.form.TIPOS_AJUSTE_CHOICES,
             "puede_eliminar_transacciones": True,
             "errores_ajuste": errores_ajuste,
             "ajustes_previos": ajustes_previos,
@@ -2522,33 +2551,44 @@ def historial(request):
     )
 
 
+def _filtrar_por_cierre(queryset, datos):
+    """Aplica los filtros de CierreHistorialFiltroForm a modelos enlazados a CierreCaja."""
+    if datos.get("departamento"):
+        queryset = queryset.filter(cierre__caja__departamento=datos["departamento"])
+    if datos.get("turno"):
+        queryset = queryset.filter(cierre__turno=datos["turno"])
+    if datos.get("cajera"):
+        queryset = queryset.filter(cierre__nombre_cajera__icontains=datos["cajera"])
+    if datos.get("desde"):
+        queryset = queryset.filter(cierre__fecha__gte=datos["desde"])
+    if datos.get("hasta"):
+        queryset = queryset.filter(cierre__fecha__lte=datos["hasta"])
+    return queryset
+
+
 @cuadre_caja_required
 def novedades(request):
-    """Listado de novedades de todos los cierres, agrupadas por método."""
+    """Listado de novedades de todos los cierres, agrupadas por método,
+    junto con el indicador y detalle de cajas ajustadas.
+    """
     form = CierreHistorialFiltroForm(request.GET or None)
-    queryset = NovedadCierre.objects.select_related(
+    queryset = (
+        NovedadCierre.objects.select_related("cierre__caja__departamento", "usuario")
+        .annotate(cierre_total_ajustes=Count("cierre__ajustes", distinct=True))
+        .order_by("-creado_en", "-id")
+    )
+    ajustes_qs = AjusteSupervisora.objects.select_related(
         "cierre__caja__departamento", "usuario"
     ).order_by("-creado_en", "-id")
 
     if form.is_valid():
         datos = form.cleaned_data
-        if datos.get("departamento"):
-            queryset = queryset.filter(
-                cierre__caja__departamento=datos["departamento"]
-            )
-        if datos.get("turno"):
-            queryset = queryset.filter(cierre__turno=datos["turno"])
-        if datos.get("cajera"):
-            queryset = queryset.filter(
-                cierre__nombre_cajera__icontains=datos["cajera"]
-            )
-        if datos.get("desde"):
-            queryset = queryset.filter(cierre__fecha__gte=datos["desde"])
-        if datos.get("hasta"):
-            queryset = queryset.filter(cierre__fecha__lte=datos["hasta"])
+        queryset = _filtrar_por_cierre(queryset, datos)
+        ajustes_qs = _filtrar_por_cierre(ajustes_qs, datos)
 
     paginador = Paginator(queryset, 30)
     pagina = paginador.get_page(request.GET.get("page"))
+    ajustes_recientes = list(ajustes_qs[:50])
     return render(
         request,
         "cuadre_caja/novedades.html",
@@ -2557,6 +2597,8 @@ def novedades(request):
             "pagina": pagina,
             "grupos": _agrupar_novedades(list(pagina.object_list)),
             "total_novedades": paginador.count,
+            "ajustes_recientes": ajustes_recientes,
+            "total_ajustes": ajustes_qs.count(),
         },
     )
 
