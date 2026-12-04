@@ -19,6 +19,9 @@
             </h2>
         </div>
         <div class="d-flex gap-2 flex-wrap">
+            <a href="{% url 'movimientos.exportar_excel' %}?tipo=VENCIDOS&q={{ q|urlencode }}" class="btn btn-success">
+                <i class="fas fa-file-excel me-2"></i>Exportar Excel
+            </a>
             {% if user.perfilusuario.rol|lower != 'consulta' %}
             <a href="{% url 'movimientos.salida_vencido' %}" class="btn btn-danger">
                 <i class="fas fa-sign-out-alt me-2"></i>Salida Vencido
@@ -144,6 +147,13 @@
                                class="btn btn-outline-danger shadow-sm rounded-pill px-3 text-nowrap"
                                target="_blank" title="Descargar Comprobante PDF">
                                 <i class="fas fa-file-pdf me-1"></i> PDF
+                            </a>
+
+                            <!-- Botón Excel -->
+                            <a href="{% url 'movimientos.exportar_excel' %}?mov={{ operacion.info.id }}"
+                               class="btn btn-outline-success shadow-sm rounded-pill px-3 text-nowrap"
+                               title="Exportar a Excel">
+                                <i class="fas fa-file-excel me-1"></i> Excel
                             </a>
 
                             <!-- Botón Detalles (collapse) -->

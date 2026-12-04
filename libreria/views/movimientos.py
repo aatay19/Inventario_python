@@ -1,4 +1,6 @@
+import openpyxl
 from datetime import datetime, timedelta
+from django.http import HttpResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.db.models import Q, Sum, Max, Min, Count, OuterRef, Subquery, Case, When, Value, IntegerField, F
@@ -1747,3 +1749,106 @@ def movimientos_salida_vencido_procesar(request):
             messages.error(request, f'Error al procesar las salidas de vencidos: {str(e)}')
             return redirect('movimientos.salida_vencido')
     return redirect('movimientos.index')
+
+
+@login_required
+@user_passes_test(es_inventario_acceso, login_url='index')
+def exportar_movimientos_excel(request):
+    """Exporta a Excel los movimientos de inventario (todos, filtrados o una transacción individual)."""
+    mov_id = request.GET.get('mov', '').strip()
+    q = request.GET.get('q', '').strip()
+    date_from = request.GET.get('date_from', '').strip()
+    date_to = request.GET.get('date_to', '').strip()
+    order = request.GET.get('order', 'desc')
+    tipo = request.GET.get('tipo', '').strip()
+    prov_id = request.GET.get('prov', '').strip()
+
+    if mov_id:
+        base = get_object_or_404(MovimientosInventario, id_movimiento=mov_id)
+        qs = MovimientosInventario.objects.filter(
+            fecha_movimiento=base.fecha_movimiento,
+            tipo_movimiento=base.tipo_movimiento,
+            proveedor_id=base.proveedor_id,
+        ).select_related('producto', 'proveedor').order_by('id_movimiento')
+        sufijo = f"_{base.tipo_movimiento.lower()}_{base.id_movimiento}"
+    else:
+        qs = MovimientosInventario.objects.select_related('producto', 'proveedor')
+
+        if tipo == 'VENCIDOS':
+            qs = qs.filter(tipo_movimiento__in=['TRASLADO_VENCIDO', 'CARGA_VENCIDO', 'SALIDA_VENCIDO'])
+        elif tipo:
+            qs = qs.filter(tipo_movimiento=tipo)
+
+        if prov_id:
+            qs = qs.filter(proveedor_id=prov_id)
+
+        if q:
+            qs = qs.filter(
+                Q(producto__nombre_producto__icontains=q) |
+                Q(producto__codigo_producto__icontains=q) |
+                Q(proveedor__razonsocial__icontains=q) |
+                Q(proveedor__rif__icontains=q)
+            )
+
+        if date_from:
+            try:
+                qs = qs.filter(fecha_movimiento__gte=datetime.strptime(date_from, '%Y-%m-%d'))
+            except ValueError:
+                pass
+        if date_to:
+            try:
+                fecha_fin = datetime.strptime(date_to, '%Y-%m-%d').replace(hour=23, minute=59, second=59)
+                qs = qs.filter(fecha_movimiento__lte=fecha_fin)
+            except ValueError:
+                pass
+
+        qs = qs.order_by('fecha_movimiento' if order == 'asc' else '-fecha_movimiento')
+        sufijo = f"_{tipo.lower()}" if tipo else ""
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Movimientos"
+
+    headers = [
+        "ID",
+        "Código Producto",
+        "Producto",
+        "Tipo de Movimiento",
+        "Depósito Origen",
+        "Depósito Destino",
+        "Unid. x Empaque",
+        "Cant. Empaques",
+        "Tipo Empaque",
+        "Total Unidades",
+        "Proveedor",
+        "Fecha",
+    ]
+    ws.append(headers)
+
+    for mov in qs:
+        unid_por_emp = mov.producto.cantidad_por_empaque or 1
+        if mov.cantidad_empaques and mov.cantidad_empaques > 0:
+            unid_por_emp = round(mov.cantidad / mov.cantidad_empaques, 2)
+
+        fecha_local = timezone.localtime(mov.fecha_movimiento) if timezone.is_aware(mov.fecha_movimiento) else mov.fecha_movimiento
+        ws.append([
+            mov.id_movimiento,
+            mov.producto.codigo_producto,
+            mov.producto.nombre_producto,
+            mov.get_tipo_movimiento_display(),
+            mov.get_deposito_origen_display() or "-",
+            mov.get_deposito_destino_display() or "-",
+            unid_por_emp,
+            mov.cantidad_empaques or 0,
+            mov.get_unidad_empaque_display() if mov.unidad_empaque else "-",
+            mov.cantidad,
+            mov.proveedor.razonsocial if mov.proveedor else "Sin especificar",
+            fecha_local.strftime('%d/%m/%Y %H:%M:%S'),
+        ])
+
+    response = HttpResponse(
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    )
+    response['Content-Disposition'] = f'attachment; filename="movimientos_inventario{sufijo}.xlsx"'
+    wb.save(response)
+    return response

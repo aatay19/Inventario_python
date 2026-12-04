@@ -82,6 +82,7 @@ urlpatterns = [
     path('movimientos/historial/salidas', views.movimientos_historial_salidas, name='movimientos.historial_salidas'),
     path('movimientos/historial/entradas', views.movimientos_historial_entradas, name='movimientos.historial_entradas'),
     path('api/movimientos/mayor', views.api_mayor_movimiento, name='api.movimientos.mayor'),
+    path('movimientos/exportar/excel', views.exportar_movimientos_excel, name='movimientos.exportar_excel'),
     path('movimientos/historial/exportar/pdf', views.exportar_movimiento_pdf, name='movimientos.exportar_movimiento_pdf'),
     path('movimientos/operacion/eliminar', views.movimientos_operacion_eliminar, name='movimientos.operacion_eliminar'),
     path('movimientos/operacion/editar/<int:id_movimiento>', views.movimientos_operacion_editar, name='movimientos.operacion_editar'),
