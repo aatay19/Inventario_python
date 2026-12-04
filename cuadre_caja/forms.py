@@ -679,15 +679,25 @@ class EgresoGeneralForm(forms.ModelForm):
         return ref
 
 
-NOTAS_BANCO_CHOICES = [
+CONFIRMADO_TRANSACCION_CHOICES = [
+    ("NO", "No"),
     ("SI", "Sí"),
-    ("01", "01"),
-    ("02", "02"),
-    ("03", "03"),
-    ("04", "04"),
 ]
+SUPERVISORA_CONFIRMACION_CHOICES = [
+    ("", "No confirmado"),
+    ("Supervisora 1", "Supervisora 1"),
+    ("Supervisora 2", "Supervisora 2"),
+    ("Supervisora 3", "Supervisora 3"),
+    ("Supervisora 4", "Supervisora 4"),
+]
+NOTAS_BANCO_CHOICES = SUPERVISORA_CONFIRMACION_CHOICES
 METODOS_NOTA_BANCO = frozenset(
-    {MetodoPagoChoices.PAGO_MOVIL.value, MetodoPagoChoices.TRANSFERENCIA.value}
+    {
+        MetodoPagoChoices.PAGO_MOVIL.value,
+        MetodoPagoChoices.TRANSFERENCIA.value,
+        MetodoPagoChoices.CASHEA.value,
+        MetodoPagoChoices.ZELLE.value,
+    }
 )
 
 
@@ -753,9 +763,17 @@ class CierreTransaccionForm(forms.ModelForm):
 
     class Meta:
         model = CierreTransaccion
-        fields = ["metodo_pago", "banco", "monto", "ref", "notas"]
+        fields = [
+            "metodo_pago",
+            "banco",
+            "monto",
+            "ref",
+            "notas",
+            "confirmado_banco",
+            "confirmado_por",
+        ]
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, puede_editar_notas_banco=True, **kwargs):
         super().__init__(*args, **kwargs)
         # Un borrador puede traer un banco que ya no está en BANCOS_CHOICES.
         # Se agrega como opción para no perderlo ni invalidar el cierre.
@@ -781,25 +799,45 @@ class CierreTransaccionForm(forms.ModelForm):
                 (metodo, metodo),
             ]
 
-        if metodo in METODOS_NOTA_BANCO:
-            nota_actual = (
-                self.data.get(self.add_prefix("notas"))
-                if self.is_bound
-                else (self.initial.get("notas") or getattr(self.instance, "notas", ""))
-            )
-            nota_actual = (nota_actual or "").strip()
-            choices_notas = list(NOTAS_BANCO_CHOICES)
-            if nota_actual and nota_actual not in dict(choices_notas):
-                choices_notas.append((nota_actual, nota_actual))
-            self.fields["notas"] = forms.ChoiceField(
-                label="Notas",
-                required=False,
-                choices=choices_notas,
-                initial="SI",
-                widget=forms.Select(attrs={"class": "form-select form-select-sm"}),
-            )
-            if not self.is_bound and not nota_actual:
-                self.initial["notas"] = "SI"
+        if type(self) is CierreTransaccionForm:
+            if metodo in METODOS_NOTA_BANCO:
+                sup_actual = (
+                    self.data.get(self.add_prefix("confirmado_por"))
+                    if self.is_bound
+                    else (
+                        self.initial.get("confirmado_por")
+                        or getattr(self.instance, "confirmado_por", "")
+                    )
+                )
+                sup_actual = (sup_actual or "").strip()
+                choices_sup = list(SUPERVISORA_CONFIRMACION_CHOICES)
+                if sup_actual and sup_actual not in dict(choices_sup):
+                    choices_sup.append((sup_actual, sup_actual))
+                self.fields["confirmado_por"] = forms.ChoiceField(
+                    label="Confirmado por",
+                    required=False,
+                    disabled=not puede_editar_notas_banco,
+                    choices=choices_sup,
+                    initial="",
+                    widget=forms.Select(attrs={"class": "form-select form-select-sm"}),
+                )
+                if not self.is_bound:
+                    self.initial["confirmado_por"] = sup_actual
+
+                conf_auto = "SI" if sup_actual else "NO"
+                self.fields["confirmado_banco"] = forms.ChoiceField(
+                    label="Confirmado",
+                    required=False,
+                    disabled=True,
+                    choices=CONFIRMADO_TRANSACCION_CHOICES,
+                    initial=conf_auto,
+                    widget=forms.Select(attrs={"class": "form-select form-select-sm bg-light"}),
+                )
+                if not self.is_bound:
+                    self.initial["confirmado_banco"] = conf_auto
+            else:
+                self.fields.pop("confirmado_banco", None)
+                self.fields.pop("confirmado_por", None)
 
     def _metodo_actual(self):
         if self.is_bound:
@@ -807,10 +845,7 @@ class CierreTransaccionForm(forms.ModelForm):
         return (self.initial.get("metodo_pago") or getattr(self.instance, "metodo_pago", "") or "").strip()
 
     def _notas_significativas(self, metodo, notas):
-        notas = (notas or "").strip()
-        if metodo in METODOS_NOTA_BANCO and notas in ("", "SI"):
-            return ""
-        return notas
+        return (notas or "").strip()
 
     def clean_metodo_pago(self):
         metodo = (self.cleaned_data.get("metodo_pago") or "").strip()
@@ -857,7 +892,21 @@ class CierreTransaccionForm(forms.ModelForm):
         if monto is None or monto <= 0:
             self.add_error("monto", "El monto debe ser mayor a cero.")
 
+        if type(self) is CierreTransaccionForm and metodo in METODOS_NOTA_BANCO:
+            sup = (cleaned_data.get("confirmado_por") or "").strip()
+            cleaned_data["confirmado_banco"] = "SI" if sup else "NO"
+
         return cleaned_data
+
+    def save(self, commit=True):
+        instance = super().save(commit=False)
+        if type(self) is CierreTransaccionForm and self._metodo_actual() in METODOS_NOTA_BANCO:
+            instance.confirmado_banco = (
+                "SI" if (instance.confirmado_por or "").strip() else "NO"
+            )
+        if commit:
+            instance.save()
+        return instance
 
     def clean_ref(self):
         ref = (self.cleaned_data.get("ref") or "").strip()

@@ -20,6 +20,10 @@ from django.views.decorators.http import require_POST
 
 from .forms import (
     BANCOS_CHOICES,
+    CONFIRMADO_TRANSACCION_CHOICES,
+    METODOS_NOTA_BANCO,
+    NOTAS_BANCO_CHOICES,
+    SUPERVISORA_CONFIRMACION_CHOICES,
     AjusteMotivoForm,
     CajaForm,
     CierreCajaForm,
@@ -979,6 +983,8 @@ def _serializar_transacciones(cierre):
             "monto": f"{t.monto:.2f}",
             "ref": t.ref,
             "notas": t.notas,
+            "confirmado_banco": t.confirmado_banco or "NO",
+            "confirmado_por": t.confirmado_por or "",
         }
         for t in cierre.transacciones.all()
     ]
@@ -1329,6 +1335,33 @@ def sesion_guardar(request, caja_id, turno):
     if transacciones is not None and not isinstance(transacciones, list):
         transacciones = None
 
+    if isinstance(transacciones, list) and not es_supervisor_o_superior(request.user):
+        sesion_actual = CierreCaja.objects.filter(
+            caja=caja, fecha=timezone.localdate(), turno=turno, estado="BORRADOR"
+        ).prefetch_related("transacciones").first()
+        confirmaciones_previas = {}
+        if sesion_actual:
+            for prev in sesion_actual.transacciones.all():
+                if prev.metodo_pago in METODOS_NOTA_BANCO and (
+                    prev.confirmado_banco == "SI" or (prev.confirmado_por or "").strip()
+                ):
+                    clave = (prev.metodo_pago, prev.banco, str(prev.monto), prev.ref)
+                    confirmaciones_previas[clave] = (
+                        prev.confirmado_banco or "NO",
+                        prev.confirmado_por or "",
+                    )
+        for item in transacciones:
+            if isinstance(item, dict) and item.get("metodo_pago") in METODOS_NOTA_BANCO:
+                clave = (
+                    item.get("metodo_pago") or "",
+                    item.get("banco") or "",
+                    str(_decimal(item.get("monto"), "0.01", limite=MAX_DECIMAL_14) or "0"),
+                    str(item.get("ref") or ""),
+                )
+                conf_prev, sup_prev = confirmaciones_previas.get(clave, ("NO", ""))
+                item["confirmado_por"] = sup_prev
+                item["confirmado_banco"] = "SI" if sup_prev else "NO"
+
     try:
         revision_cliente = int(payload.get("revision"))
     except (TypeError, ValueError):
@@ -1614,7 +1647,10 @@ def cerrar_caja(request, caja_id, turno=None):
             _tarjetas_egreso(egresos_formset, datos_post)
         )
         transacciones_formset = CierreTransaccionFormSet(
-            datos_post, prefix="transacciones", instance=sesion or CierreCaja()
+            datos_post,
+            prefix="transacciones",
+            instance=sesion or CierreCaja(),
+            form_kwargs={"puede_editar_notas_banco": es_supervisor_o_superior(request.user)},
         )
         imagenes_formset = ImagenCierreFormSet(
             datos_post,
@@ -1769,8 +1805,11 @@ def cerrar_caja(request, caja_id, turno=None):
                             "monto": datos.get("monto", ""),
                             "ref": datos.get("ref", ""),
                             "notas": datos.get("notas", ""),
+                            "confirmado_banco": "SI" if datos.get("confirmado_por") else "NO",
+                            "confirmado_por": datos.get("confirmado_por", ""),
                         },
                         prefix=f"transacciones-{global_index}",
+                        puede_editar_notas_banco=es_supervisor_o_superior(request.user),
                     )
                 )
                 global_index += 1
@@ -1780,6 +1819,7 @@ def cerrar_caja(request, caja_id, turno=None):
                 "moneda": MONEDA_POR_METODO.get(valor, MONEDA_BS),
                 "forms": forms_fila,
                 "corregir": False,
+                "tiene_confirmacion": valor in METODOS_NOTA_BANCO,
             })
 
         # Filas con un método desconocido o vac?o: no se descartan, se muestran
@@ -1800,6 +1840,8 @@ def cerrar_caja(request, caja_id, turno=None):
                             "monto": datos.get("monto", ""),
                             "ref": datos.get("ref", ""),
                             "notas": datos.get("notas", ""),
+                            "confirmado_banco": "SI" if datos.get("confirmado_por") else "NO",
+                            "confirmado_por": datos.get("confirmado_por", ""),
                         },
                         prefix=f"transacciones-{global_index}",
                     )
@@ -1844,6 +1886,7 @@ def cerrar_caja(request, caja_id, turno=None):
                 "moneda": MONEDA_POR_METODO.get(valor, MONEDA_BS),
                 "forms": metodo_forms.get(valor, []),
                 "corregir": False,
+                "tiene_confirmacion": valor in METODOS_NOTA_BANCO,
             }
             for valor, etiqueta in MetodoPagoChoices.choices
         ]
@@ -1891,6 +1934,9 @@ def cerrar_caja(request, caja_id, turno=None):
             "MONEDA_BS": MONEDA_BS,
             "MONEDA_USD": MONEDA_USD,
             "bancos_choices": BANCOS_CHOICES,
+            "notas_banco_choices": NOTAS_BANCO_CHOICES,
+            "confirmado_choices": CONFIRMADO_TRANSACCION_CHOICES,
+            "supervisora_choices": SUPERVISORA_CONFIRMACION_CHOICES,
             "puede_eliminar_transacciones": puede_eliminar_transacciones,
             "puede_editar_notas_pago_movil": puede_editar_notas_pago_movil,
             "novedades_iniciales": novedades_iniciales,

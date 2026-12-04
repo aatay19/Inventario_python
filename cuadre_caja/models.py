@@ -387,6 +387,12 @@ class EgresoCierre(models.Model):
         default="",
         verbose_name="Confirmado por el banco",
     )
+    confirmado_por = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        verbose_name="Confirmado por",
+    )
     imagen = models.ImageField(
         upload_to="cuadre_caja/egresos/%Y/%m/",
         blank=True,
@@ -499,6 +505,12 @@ class EgresoGeneral(models.Model):
         default="",
         verbose_name="Confirmado por el banco",
     )
+    confirmado_por = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        verbose_name="Confirmado por",
+    )
     imagen = models.ImageField(
         upload_to="cuadre_caja/egresos_generales/%Y/%m/",
         blank=True,
@@ -592,6 +604,12 @@ class CierreTransaccion(models.Model):
         blank=True,
         default="",
         verbose_name="Confirmado por el banco",
+    )
+    confirmado_por = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        verbose_name="Confirmado por",
     )
     creado_por = models.ForeignKey(
         User,

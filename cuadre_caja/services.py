@@ -271,6 +271,10 @@ def _reemplazar_transacciones(cierre: CierreCaja, transacciones: list, usuario: 
         banco = str(item.get("banco") or "")[:100]
         ref = str(item.get("ref") or "")[:100]
         notas = str(item.get("notas") or "")[:255]
+        confirmado_por = str(item.get("confirmado_por") or "").strip()[:100]
+        confirmado_banco = "SI" if confirmado_por else (
+            "NO" if metodo in {"PAGO_MOVIL", "TRANSFERENCIA", "CASHEA", "ZELLE"} else ""
+        )
         if not any([banco, ref.strip(), notas.strip(), monto > 0]):
             continue
         nuevas.append(
@@ -281,6 +285,8 @@ def _reemplazar_transacciones(cierre: CierreCaja, transacciones: list, usuario: 
                 monto=monto if monto > 0 else Decimal("0.00"),
                 ref=ref,
                 notas=notas,
+                confirmado_banco=confirmado_banco,
+                confirmado_por=confirmado_por,
                 creado_por=usuario,
             )
         )
@@ -755,6 +761,7 @@ _CAMPOS_AUDITORIA_TRANSACCION = (
     "ref",
     "notas",
     "confirmado_banco",
+    "confirmado_por",
 )
 _CAMPOS_AUDITORIA_EGRESO = (
     "tipo",

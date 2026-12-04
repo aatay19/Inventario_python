@@ -318,6 +318,10 @@
                                             <th style="min-width:110px;">Monto (Bs)</th>
                                             <th style="min-width:140px;">Referencia</th>
                                             <th style="min-width:140px;">Notas</th>
+                                            {% if tarjeta.tiene_confirmacion %}
+                                            <th style="min-width:95px;">Confirmado</th>
+                                            <th style="min-width:145px;">Confirmado por</th>
+                                            {% endif %}
                                             {% if puede_eliminar_transacciones %}
                                             <th style="width:44px;"></th>
                                             {% endif %}
@@ -350,6 +354,16 @@
                                                 {{ f.notas }}
                                                 {% for e in f.notas.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
                                             </td>
+                                            {% if tarjeta.tiene_confirmacion %}
+                                            <td>
+                                                {{ f.confirmado_banco }}
+                                                {% for e in f.confirmado_banco.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+                                            </td>
+                                            <td>
+                                                {{ f.confirmado_por }}
+                                                {% for e in f.confirmado_por.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+                                            </td>
+                                            {% endif %}
                                             {% if puede_eliminar_transacciones %}
                                             <td class="text-center">
                                                 <button type="button" class="btn btn-sm btn-outline-danger btn-quitar-fila" title="Quitar fila">
@@ -420,6 +434,10 @@
                                             <th style="min-width:110px;">Monto (USD)</th>
                                             <th style="min-width:140px;">Referencia</th>
                                             <th style="min-width:140px;">Notas</th>
+                                            {% if tarjeta.tiene_confirmacion %}
+                                            <th style="min-width:95px;">Confirmado</th>
+                                            <th style="min-width:145px;">Confirmado por</th>
+                                            {% endif %}
                                             {% if puede_eliminar_transacciones %}
                                             <th style="width:44px;"></th>
                                             {% endif %}
@@ -452,6 +470,16 @@
                                                 {{ f.notas }}
                                                 {% for e in f.notas.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
                                             </td>
+                                            {% if tarjeta.tiene_confirmacion %}
+                                            <td>
+                                                {{ f.confirmado_banco }}
+                                                {% for e in f.confirmado_banco.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+                                            </td>
+                                            <td>
+                                                {{ f.confirmado_por }}
+                                                {% for e in f.confirmado_por.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+                                            </td>
+                                            {% endif %}
                                             {% if puede_eliminar_transacciones %}
                                             <td class="text-center">
                                                 <button type="button" class="btn btn-sm btn-outline-danger btn-quitar-fila" title="Quitar fila">
@@ -503,15 +531,23 @@
                 </tr>
             </template>
 
-            <template id="plantilla-notas-banco">
-                <select name="transacciones-__prefix__-notas" id="id_transacciones-__prefix__-notas"
-                        class="form-select form-select-sm">
-                    <option value="SI" selected>Sí</option>
-                    <option value="01">01</option>
-                    <option value="02">02</option>
-                    <option value="03">03</option>
-                    <option value="04">04</option>
-                </select>
+            <template id="plantilla-confirmacion-banco">
+                <td>
+                    <select name="transacciones-__prefix__-confirmado_banco" id="id_transacciones-__prefix__-confirmado_banco"
+                            class="form-select form-select-sm bg-light" disabled>
+                        {% for val, lbl in confirmado_choices %}
+                        <option value="{{ val }}"{% if val == 'NO' %} selected{% endif %}>{{ lbl }}</option>
+                        {% endfor %}
+                    </select>
+                </td>
+                <td>
+                    <select name="transacciones-__prefix__-confirmado_por" id="id_transacciones-__prefix__-confirmado_por"
+                            class="form-select form-select-sm"{% if not puede_editar_notas_pago_movil %} disabled{% endif %}>
+                        {% for val, lbl in supervisora_choices %}
+                        <option value="{{ val }}"{% if val == '' %} selected{% endif %}>{{ lbl }}</option>
+                        {% endfor %}
+                    </select>
+                </td>
             </template>
 
             {# ── Novedades: transacciones eliminadas con monto y/o referencia ── #}
@@ -990,6 +1026,10 @@
 
         // Solo supervisora/cuadre o soporte pueden editar notas de Pago Móvil.
         const puedeEditarNotasPagoMovil = {{ puede_editar_notas_pago_movil|yesno:"true,false" }};
+        const METODOS_NOTA_BANCO = new Set(['PAGO_MOVIL', 'TRANSFERENCIA', 'CASHEA', 'ZELLE']);
+        function esMetodoNotaBanco(metodo) {
+            return METODOS_NOTA_BANCO.has(String(metodo || '').trim());
+        }
 
         function calcularMovimientos() {
             const resultado = { restan: 0 };
@@ -1406,12 +1446,15 @@
                 const inputMonto = fila.querySelector('input[name$="-monto"]');
                 const inputRef = fila.querySelector('input[name$="-ref"]');
                 const inputNotas = fila.querySelector('[name$="-notas"]');
+                const selectConf = fila.querySelector('[name$="-confirmado_banco"]');
+                const selectSup = fila.querySelector('[name$="-confirmado_por"]');
                 const banco = selectBanco ? selectBanco.value : '';
                 const monto = numero(inputMonto ? inputMonto.value : 0);
                 const ref = inputRef ? inputRef.value : '';
                 const notas = inputNotas ? inputNotas.value : '';
-                const esNotaBanco = metodoEl.value === 'PAGO_MOVIL' || metodoEl.value === 'TRANSFERENCIA';
-                const notasSignificativas = esNotaBanco && String(notas).trim() === 'SI' ? '' : String(notas).trim();
+                const confirmadoPor = selectSup ? selectSup.value : '';
+                const confirmadoBanco = selectConf ? (confirmadoPor ? 'SI' : 'NO') : '';
+                const notasSignificativas = String(notas).trim();
 
                 // Se conserva toda fila con datos, aunque falte el monto: el
                 // La sesión es la copia de seguridad si se recarga la página.
@@ -1429,7 +1472,9 @@
                     banco: banco,
                     monto: monto,
                     ref: ref,
-                    notas: notas
+                    notas: notas,
+                    confirmado_banco: confirmadoBanco,
+                    confirmado_por: confirmadoPor
                 });
             });
 
@@ -1804,15 +1849,36 @@
         }
 
         function aplicarSelectNotasBanco(fila, metodo, indice) {
-            if (!fila || (metodo !== 'PAGO_MOVIL' && metodo !== 'TRANSFERENCIA')) return;
-            const plantillaNotas = document.getElementById('plantilla-notas-banco');
-            const campoNotas = fila.querySelector('[name$="-notas"]');
-            if (!plantillaNotas || !campoNotas) return;
-            const temp = document.createElement('div');
-            temp.innerHTML = plantillaNotas.innerHTML.replace(/__prefix__/g, indice).trim();
-            const select = temp.firstElementChild;
-            if (select) campoNotas.replaceWith(select);
+            if (!fila || !esMetodoNotaBanco(metodo)) return;
+            const plantilla = document.getElementById('plantilla-confirmacion-banco');
+            const inputNotas = fila.querySelector('[name$="-notas"]');
+            const tdNotas = inputNotas ? inputNotas.closest('td') : null;
+            if (!plantilla || !tdNotas) return;
+            const temp = document.createElement('tbody');
+            temp.innerHTML = '<tr>' + plantilla.innerHTML.replace(/__prefix__/g, indice) + '</tr>';
+            const celdas = Array.from(temp.querySelectorAll('td'));
+            celdas.reverse().forEach(function (celda) {
+                const sel = celda.querySelector('select');
+                if (sel) {
+                    if (sel.name && sel.name.endsWith('-confirmado_banco')) {
+                        sel.disabled = true;
+                    } else {
+                        sel.disabled = !puedeEditarNotasPagoMovil;
+                    }
+                }
+                tdNotas.insertAdjacentElement('afterend', celda);
+            });
         }
+
+        document.addEventListener('change', function (e) {
+            const sup = e.target.closest('select[name$="-confirmado_por"]');
+            if (!sup) return;
+            const fila = sup.closest('tr.fila-transaccion');
+            const conf = fila ? fila.querySelector('select[name$="-confirmado_banco"]') : null;
+            if (conf) {
+                conf.value = String(sup.value || '').trim() ? 'SI' : 'NO';
+            }
+        });
 
         function insertarFilaVacia(tbody, metodo) {
             if (!plantillaFila) return null;
@@ -1857,15 +1923,24 @@
                     if (monto) monto.value = numero(t.monto).toFixed(2);
                     if (ref) ref.value = t.ref || '';
                     if (notas) {
-                        const esNotaBanco = metodo === 'PAGO_MOVIL' || metodo === 'TRANSFERENCIA';
-                        const valNota = t.notas || (esNotaBanco ? 'SI' : '');
-                        if (notas.tagName === 'SELECT' && valNota && !notas.querySelector('option[value="' + CSS.escape(valNota) + '"]')) {
+                        notas.value = t.notas || '';
+                    }
+                    const selSup = fila.querySelector('[name$="-confirmado_por"]');
+                    const valSup = t.confirmado_por || '';
+                    if (selSup) {
+                        if (valSup && !selSup.querySelector('option[value="' + CSS.escape(valSup) + '"]')) {
                             const opt = document.createElement('option');
-                            opt.value = valNota;
-                            opt.textContent = valNota;
-                            notas.appendChild(opt);
+                            opt.value = valSup;
+                            opt.textContent = valSup;
+                            selSup.appendChild(opt);
                         }
-                        notas.value = valNota;
+                        selSup.value = valSup;
+                        selSup.disabled = !puedeEditarNotasPagoMovil;
+                    }
+                    const selConf = fila.querySelector('[name$="-confirmado_banco"]');
+                    if (selConf) {
+                        selConf.value = valSup ? 'SI' : 'NO';
+                        selConf.disabled = true;
                     }
                 });
             });
@@ -2183,9 +2258,7 @@
                 const monto = numero(inputMonto ? inputMonto.value : 0);
                 const banco = selectBanco ? String(selectBanco.value).trim() : '';
                 const ref = inputRef ? String(inputRef.value).trim() : '';
-                const notasRaw = inputNotas ? String(inputNotas.value).trim() : '';
-                const esNotaBanco = metodo === 'PAGO_MOVIL' || metodo === 'TRANSFERENCIA';
-                const notas = esNotaBanco && notasRaw === 'SI' ? '' : notasRaw;
+                const notas = inputNotas ? String(inputNotas.value).trim() : '';
                 if (!monto && !banco && !ref && !notas) return;
                 if (monto > 0) return;
 

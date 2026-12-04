@@ -115,6 +115,8 @@ def _post_cierre(
                 f"transacciones-{indice}-monto": fila["monto"],
                 f"transacciones-{indice}-ref": fila.get("ref", ""),
                 f"transacciones-{indice}-notas": fila.get("notas", ""),
+                f"transacciones-{indice}-confirmado_banco": fila.get("confirmado_banco", "NO"),
+                f"transacciones-{indice}-confirmado_por": fila.get("confirmado_por", ""),
             }
         )
 
@@ -1452,17 +1454,24 @@ class NotasSelectPagoMovilTransferenciaTests(TestCase):
         )
 
     def test_cerrar_caja_renderiza_select_notas_y_guarda_opcion_e_ignora_vacias(self):
-        self.client.force_login(self.cajera)
         url = reverse("cuadre_caja:cerrar_caja", args=[self.caja.id])
 
-        resp_get = self.client.get(url)
-        self.assertEqual(resp_get.status_code, 200)
-        self.assertContains(resp_get, '<option value="SI" selected>Sí</option>')
-        self.assertContains(resp_get, '<option value="01">01</option>')
-        self.assertContains(resp_get, '<option value="04">04</option>')
+        # Cajera ve Confirmado y Confirmado por deshabilitados.
+        self.client.force_login(self.cajera)
+        resp_get_cajera = self.client.get(url)
+        self.assertEqual(resp_get_cajera.status_code, 200)
+        self.assertContains(resp_get_cajera, '<option value="NO" selected>No</option>')
+        self.assertContains(resp_get_cajera, '<option value="" selected>No confirmado</option>')
+        self.assertContains(resp_get_cajera, '<option value="Supervisora 1">Supervisora 1</option>')
+        self.assertContains(resp_get_cajera, 'disabled')
 
-        # Fila con PAGO_MOVIL ("02"), fila con TRANSFERENCIA ("SI"),
-        # más una fila vacía de PAGO_MOVIL con valor predeterminado "SI".
+        # Supervisora sí puede confirmar (Sí/No) y elegir supervisora en Pago Móvil,
+        # Transferencia, Cashea y Zelle; una fila vacía con NO / "" se ignora.
+        self.client.force_login(self.supervisor)
+        resp_get_sup = self.client.get(url)
+        self.assertEqual(resp_get_sup.status_code, 200)
+        self.assertContains(resp_get_sup, 'plantilla-confirmacion-banco')
+
         datos = _post_cierre(
             transacciones=[
                 {
@@ -1470,21 +1479,40 @@ class NotasSelectPagoMovilTransferenciaTests(TestCase):
                     "banco": "Banesco",
                     "monto": "100.00",
                     "ref": "1234",
-                    "notas": "02",
+                    "notas": "ok pm",
+                    "confirmado_por": "Supervisora 2",
                 },
                 {
                     "metodo_pago": "TRANSFERENCIA",
                     "banco": "Mercantil",
                     "monto": "50.00",
                     "ref": "5678",
-                    "notas": "SI",
+                    "notas": "",
+                    "confirmado_por": "",
+                },
+                {
+                    "metodo_pago": "CASHEA",
+                    "banco": "",
+                    "monto": "25.00",
+                    "ref": "9999",
+                    "notas": "",
+                    "confirmado_por": "Supervisora 1",
+                },
+                {
+                    "metodo_pago": "ZELLE",
+                    "banco": "",
+                    "monto": "40.00",
+                    "ref": "8888",
+                    "notas": "",
+                    "confirmado_por": "Supervisora 3",
                 },
                 {
                     "metodo_pago": "PAGO_MOVIL",
                     "banco": "",
                     "monto": "",
                     "ref": "",
-                    "notas": "SI",
+                    "notas": "",
+                    "confirmado_por": "",
                 },
             ]
         )
@@ -1492,16 +1520,20 @@ class NotasSelectPagoMovilTransferenciaTests(TestCase):
         self.assertEqual(resp_post.status_code, 302)
 
         cierre = CierreCaja.objects.get(caja=self.caja, turno="AM")
-        self.assertEqual(cierre.transacciones.count(), 2)
+        self.assertEqual(cierre.transacciones.count(), 4)
         pm = cierre.transacciones.get(metodo_pago="PAGO_MOVIL")
-        tr = cierre.transacciones.get(metodo_pago="TRANSFERENCIA")
-        self.assertEqual(pm.notas, "02")
-        self.assertEqual(tr.notas, "SI")
+        self.assertEqual(pm.notas, "ok pm")
+        self.assertEqual(pm.confirmado_banco, "SI")
+        self.assertEqual(pm.confirmado_por, "Supervisora 2")
 
-        self.client.force_login(self.supervisor)
-        resp_ajuste = self.client.get(
-            reverse("cuadre_caja:cierre_ajustar", args=[cierre.id])
-        )
-        self.assertEqual(resp_ajuste.status_code, 200)
-        self.assertContains(resp_ajuste, '<option value="02" selected>02</option>')
-        self.assertContains(resp_ajuste, "plantilla-notas-banco")
+        tr = cierre.transacciones.get(metodo_pago="TRANSFERENCIA")
+        self.assertEqual(tr.confirmado_banco, "NO")
+        self.assertEqual(tr.confirmado_por, "")
+
+        ca = cierre.transacciones.get(metodo_pago="CASHEA")
+        self.assertEqual(ca.confirmado_banco, "SI")
+        self.assertEqual(ca.confirmado_por, "Supervisora 1")
+
+        ze = cierre.transacciones.get(metodo_pago="ZELLE")
+        self.assertEqual(ze.confirmado_banco, "SI")
+        self.assertEqual(ze.confirmado_por, "Supervisora 3")
