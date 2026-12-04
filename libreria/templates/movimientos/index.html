@@ -147,6 +147,8 @@
                                     <span class="badge bg-success bg-opacity-10 text-success border border-success px-2 py-1"><i class="fas fa-arrow-down me-1"></i>Entrada</span>
                                 {% elif movimiento.tipo_movimiento == 'SALIDA' %}
                                     <span class="badge bg-danger bg-opacity-10 text-danger border border-danger px-2 py-1"><i class="fas fa-arrow-up me-1"></i>Salida</span>
+                                {% elif movimiento.tipo_movimiento == 'TRASLADO' %}
+                                    <span class="badge bg-primary bg-opacity-10 text-primary border border-primary px-2 py-1"><i class="fas fa-exchange-alt me-1"></i>Traslado ({{ movimiento.get_deposito_origen_display }} → {{ movimiento.get_deposito_destino_display }})</span>
                                 {% elif movimiento.tipo_movimiento == 'TRASLADO_VENCIDO' %}
                                     <span class="badge bg-warning bg-opacity-10 text-warning border border-warning px-2 py-1"><i class="fas fa-exchange-alt me-1"></i>Traslado Vencido</span>
                                 {% elif movimiento.tipo_movimiento == 'CARGA_VENCIDO' %}

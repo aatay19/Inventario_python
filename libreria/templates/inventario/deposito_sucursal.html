@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}Depósito Sucursal{% endblock %}
+{% block content %}
+
+<div class="container mt-4">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <div>
+      <h2 class="mb-0 fw-bold">Depósito <span class="text-primary">Sucursal</span></h2>
+      <p class="text-muted">Lista de productos disponibles en el depósito de sucursal.</p>
+    </div>
+    <div class="btn-group shadow-sm">
+      <a href="{% url 'movimientos.traslado' %}" class="btn btn-primary"><i class="fas fa-exchange-alt me-2"></i>Nuevo Traslado</a>
+      <a href="{% url 'inventario.index' %}" class="btn btn-outline-primary"><i class="fas fa-boxes me-2"></i>Ver Inventario Principal</a>
+      <a href="{% url 'inventario.deposito_vencido' %}" class="btn btn-outline-warning"><i class="fas fa-trash me-2"></i>Ver Depósito Vencidos</a>
+    </div>
+  </div>
+
+  <!-- Formulario de filtros (GET) -->
+  <form method="get" class="row g-3 mb-4">
+    <div class="col-md-5">
+      <div class="input-group">
+        <span class="input-group-text bg-white"><i class="fas fa-search text-muted"></i></span>
+        <input type="text" name="q" value="{{ q }}" class="form-control border-start-0" placeholder="Buscar por código o nombre...">
+      </div>
+    </div>
+    <div class="col-md-3">
+      <select name="categoria" class="form-select">
+        <option value="">Todas las categorías</option>
+        <option value="ELECTRONICA" {% if categoria == "ELECTRONICA" %}selected{% endif %}>Electrónica</option>
+        <option value="ROPA" {% if categoria == "ROPA" %}selected{% endif %}>Ropa</option>
+        <option value="ALIMENTACION" {% if categoria == "ALIMENTACION" %}selected{% endif %}>Alimentación</option>
+        <option value="HOGAR" {% if categoria == "HOGAR" %}selected{% endif %}>Hogar</option>
+        <option value="OTRO" {% if categoria == "OTRO" %}selected{% endif %}>Otro</option>
+        <option value="BEBIDAS" {% if categoria == "BEBIDAS" %}selected{% endif %}>Bebidas</option>
+      </select>
+    </div>
+    <div class="col-md-2">
+      <select name="order" class="form-select">
+        <option value="name_asc" {% if order == 'name_asc' %}selected{% endif %}>Nombre ↑</option>
+        <option value="name_desc" {% if order == 'name_desc' %}selected{% endif %}>Nombre ↓</option>
+        <option value="cantidad_desc" {% if order == 'cantidad_desc' %}selected{% endif %}>Cantidad ↓</option>
+        <option value="cantidad_asc" {% if order == 'cantidad_asc' %}selected{% endif %}>Cantidad ↑</option>
+      </select>
+    </div>
+    <div class="col-md-2 d-flex gap-2">
+      <button type="submit" class="btn btn-primary w-100">Filtrar</button>
+      <a href="{% url 'inventario.deposito_sucursal' %}" class="btn btn-outline-secondary" title="Limpiar"><i class="fas fa-sync-alt"></i></a>
+    </div>
+  </form>
+
+  <div class="card shadow-sm border-0">
+    <div class="card-body">
+      <div class="table-responsive">
+        <table class="table table-hover align-middle">
+          <thead class="table-dark">
+            <tr>
+              <th>Código</th>
+              <th>Nombre del producto</th>
+              <th>Categoría</th>
+              <th class="text-center">Cantidad en Sucursal</th>
+              <th class="text-center">Unidad</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for producto in page_obj %}
+            <tr>
+              <td>{{ producto.codigo_producto|default:"-" }}</td>
+              <td class="fw-bold">{{ producto.nombre_producto }}</td>
+              <td>{{ producto.get_categoria_display }}</td>
+              <td class="text-center">
+                <span class="badge bg-primary fs-6 px-3">{{ producto.cantidad_sucursal }}</span>
+              </td>
+              <td class="text-center">{{ producto.get_unidad_empaque_display }}</td>
+              <td>
+                <a href="{% url 'inventario.ver' producto.id_producto %}" class="btn btn-outline-secondary btn-sm" title="Ver Detalles">
+                  <i class="fas fa-eye"></i>
+                </a>
+              </td>
+            </tr>
+            {% empty %}
+            <tr>
+              <td colspan="6" class="text-center py-5 text-muted">
+                <i class="fas fa-info-circle fs-2 mb-3 d-block"></i>
+                No hay productos en el depósito de sucursal con los criterios de búsqueda.
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Paginación -->
+      {% if page_obj.has_other_pages %}
+      <nav class="mt-4">
+        <ul class="pagination justify-content-center">
+          {% if page_obj.has_previous %}
+            <li class="page-item"><a class="page-link" href="?page={{ page_obj.previous_page_number }}&q={{ q }}&categoria={{ categoria }}&order={{ order }}">Anterior</a></li>
+          {% endif %}
+          {% for num in page_obj.paginator.page_range %}
+            <li class="page-item {% if page_obj.number == num %}active{% endif %}">
+              <a class="page-link" href="?page={{ num }}&q={{ q }}&categoria={{ categoria }}&order={{ order }}">{{ num }}</a>
+            </li>
+          {% endfor %}
+          {% if page_obj.has_next %}
+            <li class="page-item"><a class="page-link" href="?page={{ page_obj.next_page_number }}&q={{ q }}&categoria={{ categoria }}&order={{ order }}">Siguiente</a></li>
+          {% endif %}
+        </ul>
+      </nav>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{% endblock %}

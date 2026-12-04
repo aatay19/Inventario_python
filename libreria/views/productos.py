@@ -297,14 +297,12 @@ def buscar_productos_ajax(request):
     ]
     return JsonResponse({'results': results})
 
-@login_required
-@user_passes_test(es_pleno_acceso, login_url='index')
-def inventario_deposito_vencido(request):
-    qs = Inventario.objects.filter(cantidad_vencido__gt=0)
+def _filtrar_deposito(request, campo_stock, page_size=10):
+    """Filtra, ordena y pagina los productos con existencia en un depósito específico."""
+    qs = Inventario.objects.filter(**{f'{campo_stock}__gt': 0})
     q = request.GET.get('q', '').strip()
     categoria = request.GET.get('categoria', '').strip()
     order = request.GET.get('order', 'name_asc')
-    page_size = 10
 
     if q:
         qs = qs.filter(
@@ -318,15 +316,35 @@ def inventario_deposito_vencido(request):
     if order == 'name_desc':
         qs = qs.order_by('-nombre_producto')
     elif order == 'cantidad_desc':
-        qs = qs.order_by('-cantidad_vencido')
+        qs = qs.order_by(f'-{campo_stock}')
     elif order == 'cantidad_asc':
-        qs = qs.order_by('cantidad_vencido')
+        qs = qs.order_by(campo_stock)
     else:
         qs = qs.order_by('nombre_producto')
 
     paginator = Paginator(qs, page_size)
-    page_number = request.GET.get('page')
-    page_obj = paginator.get_page(page_number)
+    page_obj = paginator.get_page(request.GET.get('page'))
+    return page_obj, q, categoria, order
+
+
+@login_required
+@user_passes_test(es_pleno_acceso, login_url='index')
+def inventario_deposito_sucursal(request):
+    page_obj, q, categoria, order = _filtrar_deposito(request, 'cantidad_sucursal')
+    context = {
+        'page_obj': page_obj,
+        'q': q,
+        'categoria': categoria,
+        'order': order,
+        'titulo': 'Depósito Sucursal',
+    }
+    return render(request, 'inventario/deposito_sucursal.html', context)
+
+
+@login_required
+@user_passes_test(es_pleno_acceso, login_url='index')
+def inventario_deposito_vencido(request):
+    page_obj, q, categoria, order = _filtrar_deposito(request, 'cantidad_vencido')
 
     # Si vienen de un traslado/carga reciente, pasar la operación para el modal de PDF
     pdf_mov = request.session.pop('ultimo_vencido_pdf_mov', None)

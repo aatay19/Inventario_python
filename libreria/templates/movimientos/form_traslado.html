@@ -1,0 +1,403 @@
+{% extends "base.html" %}
+{% block title %}Traslado entre Depósitos{% endblock %}
+{% block content %}
+
+<div class="container-fluid mt-4">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+            <nav aria-label="breadcrumb">
+              <ol class="breadcrumb mb-1">
+                <li class="breadcrumb-item"><a href="{% url 'movimientos.index' %}">Movimientos</a></li>
+                <li class="breadcrumb-item active" aria-current="page">Traslado entre Depósitos</li>
+              </ol>
+            </nav>
+            <h2 class="fw-bold mb-0">Traslado entre <span class="text-primary">Depósitos</span></h2>
+            <p class="text-muted">Mueva productos entre los depósitos Principal, Sucursal y Vencidos.</p>
+        </div>
+    </div>
+
+    <form action="{% url 'movimientos.traslado_confirmar' %}" method="post" id="form-traslado">
+        {% csrf_token %}
+
+        <!-- Selección de Depósitos -->
+        <div class="card shadow-sm border-0 mb-4">
+            <div class="card-body">
+                <div class="row g-3 align-items-end">
+                    <div class="col-md-5">
+                        <label for="deposito-origen" class="form-label fw-bold">
+                            <i class="fas fa-warehouse me-1 text-danger"></i> Depósito Origen
+                        </label>
+                        <select name="deposito_origen" id="deposito-origen" class="form-select form-select-lg" required>
+                            {% for val, label in depositos_choices %}
+                                <option value="{{ val }}" {% if val == 'PRINCIPAL' %}selected{% endif %}>{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-2 text-center d-none d-md-block pb-2">
+                        <i class="fas fa-arrow-right fs-3 text-primary"></i>
+                    </div>
+                    <div class="col-md-5">
+                        <label for="deposito-destino" class="form-label fw-bold">
+                            <i class="fas fa-store me-1 text-success"></i> Depósito Destino
+                        </label>
+                        <select name="deposito_destino" id="deposito-destino" class="form-select form-select-lg" required>
+                            {% for val, label in depositos_choices %}
+                                <option value="{{ val }}" {% if val == 'SUCURSAL' %}selected{% endif %}>{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                </div>
+                <div id="alerta-mismo-deposito" class="alert alert-danger mt-3 mb-0 py-2" style="display: none;">
+                    <i class="fas fa-exclamation-circle me-1"></i>
+                    El depósito de origen y el depósito de destino deben ser diferentes.
+                </div>
+            </div>
+        </div>
+
+        <!-- Buscador de Inventario -->
+        <div class="card shadow-sm border-0 mb-4">
+            <div class="card-body bg-light">
+                <label class="fw-bold mb-2"><i class="fas fa-search me-1"></i> Buscar Producto</label>
+                <div class="position-relative">
+                    <div class="input-group input-group-lg">
+                        <span class="input-group-text bg-white border-end-0"><i class="fas fa-search text-muted"></i></span>
+                        <input type="text" id="buscador-producto" class="form-control border-start-0"
+                               placeholder="Escriba el nombre o código del producto..." autocomplete="off">
+                    </div>
+                    <div id="resultados-busqueda" class="list-group shadow position-absolute w-100 mt-1"
+                         style="z-index: 1050; display: none; max-height: 320px; overflow-y: auto;">
+                    </div>
+                </div>
+                <small class="text-muted mt-2 d-block">El stock mostrado corresponde al depósito de origen seleccionado.</small>
+            </div>
+        </div>
+
+        <!-- Tabla de Productos Seleccionados -->
+        <div class="card shadow-sm border-0 mb-4">
+            <div class="card-header bg-primary text-white py-3">
+                <h5 class="mb-0 fw-bold"><i class="fas fa-exchange-alt me-2"></i>Productos Seleccionados para Traslado</h5>
+            </div>
+
+            <div class="table-responsive">
+                <table class="table table-bordered table-hover align-middle mb-0" id="tabla-traslado">
+                    <thead class="table-dark text-center">
+                        <tr class="small">
+                            <th style="width: 28%;">Producto</th>
+                            <th style="width: 12%;">Stock en Origen</th>
+                            <th style="width: 15%;">Cant. a Trasladar</th>
+                            <th style="width: 15%;">Tipo Empaque</th>
+                            <th style="width: 13%;">Unid. x Empaque</th>
+                            <th style="width: 12%;">Total Empaques</th>
+                            <th style="width: 5%;">Acción</th>
+                        </tr>
+                    </thead>
+                    <tbody id="cuerpo-tabla">
+                        <tr id="fila-vacia">
+                            <td colspan="7" class="text-center py-5 text-muted">
+                                <i class="fas fa-exchange-alt fs-1 mb-3 d-block text-primary"></i>
+                                No hay productos en la lista. Use el buscador superior para agregar productos a trasladar.
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="card-footer bg-white py-3 border-top">
+                <div class="row align-items-center">
+                    <div class="col-md-8 text-muted small">
+                        <i class="fas fa-info-circle me-1"></i>
+                        <strong>Nota:</strong> Las cantidades seleccionadas se descontarán del depósito de origen y se sumarán al depósito de destino.
+                    </div>
+                    <div class="col-md-4 text-end">
+                        <a href="{% url 'movimientos.index' %}" class="btn btn-outline-secondary me-2">Cancelar</a>
+                        <button type="submit" class="btn btn-primary btn-lg fw-bold" id="btn-procesar" disabled>
+                            Siguiente <i class="fas fa-arrow-right ms-2"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </form>
+</div>
+
+{{ productos_json|json_script:"productos-data" }}
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const origenSelect = document.getElementById('deposito-origen');
+    const destinoSelect = document.getElementById('deposito-destino');
+    const alertaMismoDeposito = document.getElementById('alerta-mismo-deposito');
+    const buscador = document.getElementById('buscador-producto');
+    const resultados = document.getElementById('resultados-busqueda');
+    const cuerpoTabla = document.getElementById('cuerpo-tabla');
+    const filaVacia = document.getElementById('fila-vacia');
+    const btnProcesar = document.getElementById('btn-procesar');
+    const formTraslado = document.getElementById('form-traslado');
+
+    const UNIDADES_OPTIONS = `
+        {% for val, label in unidades_choices %}
+            <option value="{{ val }}">{{ label }}</option>
+        {% endfor %}
+    `;
+
+    const productosDataEl = document.getElementById('productos-data');
+    const productos = productosDataEl ? JSON.parse(productosDataEl.textContent) : [];
+    const seleccionados = new Set();
+
+    function getStockOrigen(producto) {
+        const origen = origenSelect.value;
+        return (producto.stocks && producto.stocks[origen] !== undefined) ? producto.stocks[origen] : 0;
+    }
+
+    function validarDepositos() {
+        const iguales = origenSelect.value === destinoSelect.value;
+        alertaMismoDeposito.style.display = iguales ? 'block' : 'none';
+        actualizarBotonProcesar();
+    }
+
+    function actualizarStocksEnTabla() {
+        seleccionados.forEach(id => {
+            const p = productos.find(prod => prod.id === id);
+            const row = document.getElementById(`fila-${id}`);
+            if (!p || !row) return;
+
+            const stock = getStockOrigen(p);
+            const badge = row.querySelector('.badge-stock-origen');
+            const inputCant = row.querySelector('.input-cant');
+            if (badge) {
+                badge.textContent = stock;
+                badge.className = `badge ${stock > 0 ? 'bg-primary' : 'bg-danger'} fs-6 badge-stock-origen`;
+            }
+            if (inputCant) {
+                inputCant.max = stock;
+                actualizarCant(id, inputCant.value);
+            }
+        });
+        buscador.dispatchEvent(new Event('input'));
+    }
+
+    origenSelect.addEventListener('change', function() {
+        validarDepositos();
+        actualizarStocksEnTabla();
+    });
+    destinoSelect.addEventListener('change', validarDepositos);
+
+    buscador.addEventListener('input', function() {
+        const query = this.value.toLowerCase().trim();
+        if (query.length < 1) {
+            resultados.style.display = 'none';
+            return;
+        }
+
+        const maxResults = 30;
+        const matches = [];
+        for (let i = 0; i < productos.length; i++) {
+            const p = productos[i];
+            const matchNombre = p.nombre && p.nombre.toLowerCase().includes(query);
+            const matchCodigo = p.codigo && p.codigo.toLowerCase().includes(query);
+            if (matchNombre || matchCodigo) {
+                matches.push(p);
+                if (matches.length >= maxResults) break;
+            }
+        }
+
+        if (matches.length > 0) {
+            resultados.innerHTML = matches.map(p => {
+                const stock = getStockOrigen(p);
+                const yaAgregado = seleccionados.has(p.id);
+                const sinStock = (stock <= 0);
+                return `
+                    <button type="button"
+                            class="list-group-item list-group-item-action d-flex justify-content-between align-items-center ${yaAgregado ? 'bg-light text-muted' : (sinStock ? 'bg-light' : '')}"
+                            onclick="${yaAgregado ? '' : (sinStock ? `alertSinStock('${escapeHtml(p.nombre)}')` : `agregarProducto(${p.id})`)}"
+                            ${yaAgregado ? 'disabled' : ''}>
+                        <div>
+                            <strong>${escapeHtml(p.nombre)}</strong><br>
+                            <small class="text-muted">${escapeHtml(p.codigo || 'Sin código')}</small>
+                        </div>
+                        <div class="text-end">
+                            <span class="badge ${sinStock ? 'bg-danger' : 'bg-primary'} rounded-pill ms-2">
+                                ${sinStock ? 'Sin stock (0)' : 'Stock: ' + stock}
+                            </span>
+                            ${yaAgregado ? '<span class="badge bg-secondary ms-1">Agregado</span>' : ''}
+                        </div>
+                    </button>
+                `;
+            }).join('');
+            resultados.style.display = 'block';
+        } else {
+            resultados.innerHTML = `
+                <div class="list-group-item text-muted text-center py-3">
+                    <i class="fas fa-search me-1"></i> No se encontraron productos con la búsqueda "<strong>${escapeHtml(query)}</strong>".
+                </div>
+            `;
+            resultados.style.display = 'block';
+        }
+    });
+
+    window.alertSinStock = function(nombre) {
+        alert("El producto '" + nombre + "' no tiene stock disponible en el depósito de origen seleccionado.");
+    };
+
+    function escapeHtml(str) {
+        if (!str) return '';
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    window.agregarProducto = function(id) {
+        if (seleccionados.has(id)) {
+            buscador.value = '';
+            resultados.style.display = 'none';
+            return;
+        }
+
+        const p = productos.find(prod => prod.id === id);
+        if (!p) return;
+
+        const stock = getStockOrigen(p);
+        if (stock <= 0) {
+            alertSinStock(p.nombre);
+            return;
+        }
+
+        if (filaVacia && filaVacia.parentNode) {
+            filaVacia.remove();
+        }
+
+        const tr = document.createElement('tr');
+        tr.id = `fila-${id}`;
+        tr.innerHTML = `
+            <input type="hidden" name="producto_id[]" value="${id}">
+
+            <td>
+                <div class="fw-bold">${escapeHtml(p.nombre)}</div>
+                <small class="text-muted">${escapeHtml(p.codigo || '')}</small>
+            </td>
+            <td class="text-center">
+                <span class="badge bg-primary fs-6 badge-stock-origen">${stock}</span>
+            </td>
+            <td>
+                <input type="number" name="total_unidades[]" value="1" min="1" max="${stock}"
+                       class="form-control form-control-sm text-center fw-bold border-primary input-cant"
+                       oninput="actualizarCant(${id}, this.value)">
+                <div class="text-danger small mt-1 error-msg" style="display: none;"></div>
+            </td>
+            <td>
+                <select name="unidad_empaque[]" class="form-select form-select-sm" id="select-unid-${id}">
+                    ${UNIDADES_OPTIONS}
+                </select>
+            </td>
+            <td>
+                <input type="number" name="cant_por_empaque[]" value="${p.cant_por_empaque || 1}" min="1"
+                       class="form-control form-control-sm text-center input-factor"
+                       oninput="actualizarCant(${id}, document.getElementById('fila-${id}').querySelector('.input-cant').value)">
+            </td>
+            <td>
+                <input type="number" name="cant_empaques[]" id="hidden-cant-${id}" value="0"
+                       class="form-control form-control-sm text-center bg-light input-empaques" readonly>
+            </td>
+            <td class="text-center">
+                <button type="button" class="btn btn-outline-danger btn-sm" onclick="removerProducto(${id})" title="Eliminar">
+                    <i class="fas fa-trash-alt"></i>
+                </button>
+            </td>
+        `;
+
+        cuerpoTabla.appendChild(tr);
+        seleccionados.add(id);
+
+        if (p.id_unidad_default) {
+            const select = document.getElementById(`select-unid-${id}`);
+            if (select) select.value = p.id_unidad_default;
+        }
+
+        actualizarCant(id, 1);
+
+        buscador.value = '';
+        resultados.style.display = 'none';
+        actualizarBotonProcesar();
+    };
+
+    window.removerProducto = function(id) {
+        const fila = document.getElementById(`fila-${id}`);
+        if (fila) fila.remove();
+        seleccionados.delete(id);
+
+        if (cuerpoTabla.querySelectorAll('tr:not(#fila-vacia)').length === 0) {
+            cuerpoTabla.appendChild(filaVacia);
+        }
+        actualizarBotonProcesar();
+    };
+
+    window.actualizarCant = function(id, val) {
+        const row = document.getElementById(`fila-${id}`);
+        const p = productos.find(prod => prod.id === id);
+        if (!row || !p) return;
+
+        const stock = getStockOrigen(p);
+        const v = parseFloat(val) || 0;
+        const factor = parseFloat(row.querySelector('.input-factor').value) || 1;
+        const empaquesInput = document.getElementById(`hidden-cant-${id}`);
+        const inputUnits = row.querySelector('.input-cant');
+        const errorMsg = row.querySelector('.error-msg');
+
+        if (factor > 0) {
+            const totalE = v / factor;
+            empaquesInput.value = (totalE % 1 === 0) ? totalE : totalE.toFixed(2);
+        } else {
+            empaquesInput.value = 0;
+        }
+
+        if (v <= 0) {
+            inputUnits.classList.add('is-invalid');
+            errorMsg.textContent = 'Mínimo 1 unidad';
+            errorMsg.style.display = 'block';
+        } else if (v > stock) {
+            inputUnits.classList.add('is-invalid');
+            errorMsg.textContent = `Supera el stock disponible (${stock})`;
+            errorMsg.style.display = 'block';
+        } else {
+            inputUnits.classList.remove('is-invalid');
+            errorMsg.style.display = 'none';
+        }
+
+        actualizarBotonProcesar();
+    };
+
+    function actualizarBotonProcesar() {
+        const mismosDepositos = (origenSelect.value === destinoSelect.value);
+        const tieneInvalidos = cuerpoTabla.querySelectorAll('.input-cant.is-invalid').length > 0;
+        btnProcesar.disabled = (mismosDepositos || seleccionados.size === 0 || tieneInvalidos);
+    }
+
+    document.addEventListener('click', function(e) {
+        if (!buscador.contains(e.target) && !resultados.contains(e.target)) {
+            resultados.style.display = 'none';
+        }
+    });
+
+    buscador.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape') {
+            resultados.style.display = 'none';
+        }
+    });
+
+    formTraslado.addEventListener('submit', function() {
+        btnProcesar.disabled = true;
+        btnProcesar.innerHTML = 'Siguiente <span class="spinner-border spinner-border-sm ms-2" role="status" aria-hidden="true"></span>';
+    });
+});
+</script>
+<style>
+    .list-group-item:hover { background-color: #f8f9fa; cursor: pointer; }
+    .table-dark { --bs-table-bg: #212529; }
+</style>
+{% endblock %}

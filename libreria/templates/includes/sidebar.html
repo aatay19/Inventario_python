@@ -57,6 +57,7 @@
             </a>
             <ul class="submenu list-unstyled ms-3 mt-1 rounded">
                 <li><a class="nav-link small py-2" href="{% url 'inventario.index' %}">➤ Lista de productos</a></li>
+                <li><a class="nav-link small py-2" href="{% url 'inventario.deposito_sucursal' %}">➤ Depósito Sucursal</a></li>
                 {% if user.perfilusuario.rol|lower != 'supervisor_cuadre_caja' and user.perfilusuario.rol|lower != 'consulta' %}
                 <li><a class="nav-link small py-2" href="{% url 'inventario.crear' %}">➤ Crear producto</a></li>
                 {% endif %}
@@ -74,16 +75,10 @@
             <ul class="submenu list-unstyled ms-3 mt-1 rounded">
                 <li><a class="nav-link small py-2" href="{% url  'proveedores.index' %}">➤ Lista de proveedores</a></li>
                 <li><a class="nav-link small py-2" href="{% url 'proveedores.crear' %}">➤ Registrar proveedor</a></li>
+                <li><a class="nav-link small py-2" href="{% url 'HistorialProveedoresNotas.index' %}">➤ Historial Proveedores</a></li>
             </ul>
         </li>
         {% endif %}
-
-        <!-- HISTORIAL DE NOTAS -->
-        <li class="nav-item mb-1">
-            <a class="nav-link d-flex align-items-center px-3 py-2" href="{% url 'HistorialProveedoresNotas.index' %}">
-                <span><i class="bi bi-journal-text me-3 opacity-75"></i> Historial Proveedores</span>
-            </a>
-        </li>
 
         <!-- PEDIDOS / COMPRAS -->
         {% if user.perfilusuario.rol|lower in 'admin,soporte,supervisor_inventario' %}
@@ -111,50 +106,60 @@
             <ul class="submenu list-unstyled ms-3 mt-1 rounded">
                 {% if user.perfilusuario.rol|lower != 'supervisor_cuadre_caja' %}
                 <li><a class="nav-link small py-2" href="{% url 'movimientos.crear' %}">➤ Registrar Movimiento</a></li>
+                <li><a class="nav-link small py-2" href="{% url 'movimientos.traslado' %}">➤ Traslado</a></li>
                 {% endif %}
                 <li><a class="nav-link small py-2" href="{% url 'movimientos.index' %}">➤ Historial General</a></li>
-            </ul>
-        </li>
 
-        <!-- ENTRADAS -->
-        <li class="nav-item mb-1">
-            <a class="nav-link d-flex align-items-center justify-content-between dropdown-toggle px-3 py-2" href="#">
-                <span><i class="bi bi-download me-3 opacity-75"></i> Entradas</span>
-                <i class="bi bi-chevron-right small arrow-icon"></i>
-            </a>
-            <ul class="submenu list-unstyled ms-3 mt-1 rounded">
+                <!-- ENTRADAS -->
+                <li>
+                    <a class="nav-link small d-flex align-items-center justify-content-between dropdown-toggle py-2" href="#">
+                        <span><i class="bi bi-download me-2 opacity-75"></i> Entradas</span>
+                        <i class="bi bi-chevron-right small arrow-icon"></i>
+                    </a>
+                    <ul class="submenu list-unstyled ms-3 mt-1 rounded">
+                        {% if user.perfilusuario.rol|lower != 'supervisor_cuadre_caja' %}
+                        <li><a class="nav-link small py-2" href="{% url 'movimientos.entrada' %}">➤ Generar Entrada</a></li>
+                        {% endif %}
+                        <li><a class="nav-link small py-2" href="{% url 'movimientos.historial_entradas' %}">➤ Historial
+                                Entradas</a></li>
+                    </ul>
+                </li>
+
+                <!-- SALIDAS -->
+                <li>
+                    <a class="nav-link small d-flex align-items-center justify-content-between dropdown-toggle py-2" href="#">
+                        <span><i class="bi bi-box-arrow-up-right me-2 opacity-75"></i> Salidas</span>
+                        <i class="bi bi-chevron-right small arrow-icon"></i>
+                    </a>
+                    <ul class="submenu list-unstyled ms-3 mt-1 rounded">
+                        {% if user.perfilusuario.rol|lower != 'supervisor_cuadre_caja' %}
+                        <li><a class="nav-link small py-2" href="{% url 'movimientos.salida' %}">➤ Generar Salida</a></li>
+                        {% endif %}
+                        <li><a class="nav-link small py-2" href="{% url 'movimientos.historial_salidas' %}">➤ Historial
+                                Salidas</a></li>
+                    </ul>
+                </li>
+
+                <!-- AJUSTE DE EXISTENCIA -->
                 {% if user.perfilusuario.rol|lower != 'supervisor_cuadre_caja' %}
-                <li><a class="nav-link small py-2" href="{% url 'movimientos.entrada' %}">➤ Generar Entrada</a></li>
+                {% if user.perfilusuario.rol|lower != 'consulta' %}
+                <li>
+                    <a class="nav-link small d-flex align-items-center py-2" href="{% url 'inventario.ajuste_existencia' %}">
+                        <span><i class="bi bi-sliders me-2 opacity-75"></i> Ajuste de Existencia</span>
+                    </a>
+                </li>
                 {% endif %}
-                <li><a class="nav-link small py-2" href="{% url 'movimientos.historial_entradas' %}">➤ Historial
-                        Entradas</a></li>
+                {% endif %}
             </ul>
         </li>
 
-        <!-- SALIDAS -->
-        <li class="nav-item mb-1">
-            <a class="nav-link d-flex align-items-center justify-content-between dropdown-toggle px-3 py-2" href="#">
-                <span><i class="bi bi-box-arrow-up-right me-3 opacity-75"></i> Salidas</span>
-                <i class="bi bi-chevron-right small arrow-icon"></i>
-            </a>
-            <ul class="submenu list-unstyled ms-3 mt-1 rounded">
-                {% if user.perfilusuario.rol|lower != 'supervisor_cuadre_caja' %}
-                <li><a class="nav-link small py-2" href="{% url 'movimientos.salida' %}">➤ Generar Salida</a></li>
-                {% endif %}
-                <li><a class="nav-link small py-2" href="{% url 'movimientos.historial_salidas' %}">➤ Historial
-                        Salidas</a></li>
-            </ul>
-        </li>
-
-        <!-- AJUSTE DE EXISTENCIA -->
+        <!-- INVENTARIO SUCURSAL -->
         {% if user.perfilusuario.rol|lower != 'supervisor_cuadre_caja' %}
-        {% if user.perfilusuario.rol|lower != 'consulta' %}
         <li class="nav-item mb-1">
-            <a class="nav-link d-flex align-items-center px-3 py-2" href="{% url 'inventario.ajuste_existencia' %}">
-                <span><i class="bi bi-sliders me-3 opacity-75"></i> Ajuste de Existencia</span>
+            <a class="nav-link d-flex align-items-center px-3 py-2" href="{% url 'inventario.deposito_sucursal' %}">
+                <span><i class="bi bi-shop me-3 opacity-75"></i> Inventario Sucursal</span>
             </a>
         </li>
-        {% endif %}
         {% endif %}
 
         <!-- MERMAS / VENCIDOS -->

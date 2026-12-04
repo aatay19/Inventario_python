@@ -79,8 +79,8 @@
 <script>
     // Abrir/cerrar submenus
     document.addEventListener("DOMContentLoaded", function () {
-        // Seleccionar todos los toggles
-        const dropdownToggles = document.querySelectorAll(".dropdown-toggle");
+        // Seleccionar todos los toggles del sidebar
+        const dropdownToggles = document.querySelectorAll("#sidebar .dropdown-toggle");
 
         // 🔥 Al cargar la página, FORZAR que TODOS estén cerrados
         dropdownToggles.forEach(toggle => {
@@ -92,17 +92,17 @@
             }
         });
 
-        // 🔥 Agregar funcionalidad de abrir/cerrar
+        // 🔥 Agregar funcionalidad de abrir/cerrar (soporta submenús anidados)
         dropdownToggles.forEach(toggle => {
             toggle.addEventListener("click", function (e) {
                 e.preventDefault();
 
-                // Cerrar cualquier otro menú que esté abierto
+                // Cerrar otros menús que no sean ancestros del menú clicado
                 dropdownToggles.forEach(otherToggle => {
                     if (otherToggle !== toggle) {
-                        otherToggle.classList.remove("open");
                         let otherMenu = otherToggle.nextElementSibling;
-                        if (otherMenu && otherMenu.classList.contains("submenu")) {
+                        if (otherMenu && otherMenu.classList.contains("submenu") && !otherMenu.contains(toggle)) {
+                            otherToggle.classList.remove("open");
                             otherMenu.style.display = "none";
                         }
                     }

@@ -397,6 +397,135 @@ def movimientos_traslado_vencido_procesar(request):
             return redirect('movimientos.traslado_vencido')
     return redirect('movimientos.index')
 
+
+DEPOSITOS_VALIDOS = dict(MovimientosInventario.DEPOSITO_CHOICES)
+
+
+@login_required
+@user_passes_test(es_pleno_acceso, login_url='index')
+def movimientos_traslado_form(request):
+    """Formulario de traslado de productos entre depósitos (Principal, Sucursal, Vencidos)."""
+    from ..models import UnidadEmpaqueChoices
+    qs = Inventario.objects.all().order_by('nombre_producto')
+    unidades_choices = UnidadEmpaqueChoices.choices
+
+    productos_json = [
+        {
+            'id': p.id_producto,
+            'nombre': str(p.nombre_producto or ''),
+            'codigo': str(p.codigo_producto or ''),
+            'stocks': {
+                'PRINCIPAL': p.cantidad,
+                'SUCURSAL': p.cantidad_sucursal,
+                'VENCIDOS': p.cantidad_vencido,
+            },
+            'id_unidad_default': p.unidad_empaque,
+            'cant_por_empaque': p.cantidad_por_empaque or 1,
+        }
+        for p in qs
+    ]
+    return render(request, 'movimientos/form_traslado.html', {
+        'productos_json': productos_json,
+        'unidades_choices': unidades_choices,
+        'depositos_choices': MovimientosInventario.DEPOSITO_CHOICES,
+    })
+
+
+@login_required
+@user_passes_test(es_pleno_acceso, login_url='index')
+def movimientos_traslado_confirmar(request):
+    if request.method != 'POST':
+        return redirect('movimientos.index')
+
+    deposito_origen = request.POST.get('deposito_origen', '').strip()
+    deposito_destino = request.POST.get('deposito_destino', '').strip()
+
+    if deposito_origen not in DEPOSITOS_VALIDOS or deposito_destino not in DEPOSITOS_VALIDOS:
+        messages.error(request, "Debe seleccionar depósitos de origen y destino válidos.")
+        return redirect('movimientos.traslado')
+    if deposito_origen == deposito_destino:
+        messages.error(request, "El depósito de origen y el de destino no pueden ser el mismo.")
+        return redirect('movimientos.traslado')
+
+    producto_ids = request.POST.getlist('producto_id[]')
+    unidades_empaque = request.POST.getlist('unidad_empaque[]')
+    cants_empaques = request.POST.getlist('cant_empaques[]')
+    totales = request.POST.getlist('total_unidades[]')
+    cants_por_empaque = request.POST.getlist('cant_por_empaque[]')
+
+    items_resumen = []
+    for i in range(len(producto_ids)):
+        cant = int(totales[i])
+        if cant > 0:
+            producto = Inventario.objects.get(id_producto=producto_ids[i])
+            items_resumen.append({
+                'producto': producto,
+                'unidad': unidades_empaque[i],
+                'cant_por_empaque': cants_por_empaque[i] if cants_por_empaque and i < len(cants_por_empaque) else producto.cantidad_por_empaque,
+                'cant_empaques': cants_empaques[i],
+                'total': cant,
+            })
+
+    if not items_resumen:
+        messages.warning(request, "Debe seleccionar al menos un producto con cantidad mayor a cero.")
+        return redirect('movimientos.traslado')
+
+    return render(request, 'movimientos/confirmar_traslado.html', {
+        'items': items_resumen,
+        'deposito_origen': deposito_origen,
+        'deposito_destino': deposito_destino,
+        'deposito_origen_label': DEPOSITOS_VALIDOS[deposito_origen],
+        'deposito_destino_label': DEPOSITOS_VALIDOS[deposito_destino],
+    })
+
+
+@login_required
+@user_passes_test(es_pleno_acceso, login_url='index')
+def movimientos_traslado_procesar(request):
+    """Procesa el traslado de productos entre depósitos."""
+    if request.method != 'POST':
+        return redirect('movimientos.index')
+
+    deposito_origen = request.POST.get('deposito_origen', '').strip()
+    deposito_destino = request.POST.get('deposito_destino', '').strip()
+    producto_ids = request.POST.getlist('producto_id[]')
+    unidades_empaque = request.POST.getlist('unidad_empaque[]')
+    cants_empaques = request.POST.getlist('cant_empaques[]')
+    totales = request.POST.getlist('total_unidades[]')
+
+    ahora = timezone.now()
+    traslados_creados = 0
+    try:
+        with transaction.atomic():
+            for i in range(len(producto_ids)):
+                cant_traslado = int(totales[i])
+                if cant_traslado <= 0:
+                    continue
+                producto = Inventario.objects.select_for_update().get(id_producto=producto_ids[i])
+                movimiento = MovimientosInventario.objects.create(
+                    producto=producto,
+                    tipo_movimiento='TRASLADO',
+                    deposito_origen=deposito_origen,
+                    deposito_destino=deposito_destino,
+                    cantidad=cant_traslado,
+                    unidad_empaque=unidades_empaque[i],
+                    cantidad_empaques=float(cants_empaques[i]) if cants_empaques[i] else 0.0,
+                    fecha_movimiento=ahora,
+                )
+                aplicar_movimiento(movimiento)
+                traslados_creados += 1
+
+        messages.success(
+            request,
+            f'Se trasladaron exitosamente {traslados_creados} productos de '
+            f'{DEPOSITOS_VALIDOS.get(deposito_origen, deposito_origen)} a '
+            f'{DEPOSITOS_VALIDOS.get(deposito_destino, deposito_destino)}.'
+        )
+        return redirect('movimientos.index')
+    except Exception as e:
+        messages.error(request, f'Error al procesar el traslado: {str(e)}')
+        return redirect('movimientos.traslado')
+
 @login_required
 @user_passes_test(es_pleno_acceso, login_url='index')
 def movimientos_carga_vencido_form(request):
