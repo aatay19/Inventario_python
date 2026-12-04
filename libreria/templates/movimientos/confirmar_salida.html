@@ -36,6 +36,11 @@
                                 {% endfor %}
                             </select>
                         </div>
+
+                        <div class="mb-0">
+                            <label for="observaciones" class="form-label fw-bold">Observaciones (Opcional):</label>
+                            <textarea name="observaciones" id="observaciones" rows="3" class="form-control" placeholder="Notas o referencia del pedido de salida..."></textarea>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -62,6 +67,7 @@
                                     <input type="hidden" name="producto_id[]" value="{{ item.producto.id_producto }}">
                                     <input type="hidden" name="unidad_empaque[]" value="{{ item.unidad }}">
                                     <input type="hidden" name="cant_empaques[]" value="{{ item.cant_empaques|stringformat:'s' }}">
+                                    <input type="hidden" name="cant_por_empaque[]" value="{{ item.cant_por_empaque|stringformat:'s' }}">
                                     <input type="hidden" name="total_unidades[]" value="{{ item.total|stringformat:'s' }}">
                                     
                                     <td>
@@ -87,7 +93,7 @@
                             <i class="fas fa-arrow-left me-2"></i>Editar Productos
                         </a>
                         <button type="submit" class="btn btn-success btn-lg px-4 shadow">
-                            <i class="fas fa-check-circle me-2"></i>Confirmar y Procesar Salida
+                            <i class="fas fa-paper-plane me-2"></i>Guardar Pedido de Salida
                         </button>
                     </div>
                 </div>

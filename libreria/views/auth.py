@@ -38,6 +38,7 @@ ROLES_ALMACEN = [
     'almacenista',
 ]
 ROLES_GESTION_PEDIDOS = ['admin', 'soporte']
+ROLES_APROBADOR_SALIDA = ['admin', 'soporte', 'supervisor_inventario']
 
 
 def custom_logout(request):
@@ -95,6 +96,16 @@ def es_gestion_pedidos(user):
         return True
     perfil = getattr(user, 'perfilusuario', None)
     return bool(perfil) and perfil.rol.lower() in ROLES_GESTION_PEDIDOS
+
+
+def es_aprobador_salida(user):
+    """Roles autorizados para revisar, corregir y aprobar pedidos de salida."""
+    if not user.is_authenticated:
+        return False
+    if user.is_superuser:
+        return True
+    perfil = getattr(user, 'perfilusuario', None)
+    return bool(perfil) and perfil.rol.lower() in ROLES_APROBADOR_SALIDA
 
 
 def es_soporte(user):

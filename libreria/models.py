@@ -237,3 +237,61 @@ class DetallePedidoCompra(models.Model):
     
     def __str__(self):
         return f"{self.cantidad} {self.unidad_empaque} de {self.producto.nombre_producto}"
+
+
+class PedidoSalida(models.Model):
+    ESTADO_CHOICES = [
+        ('PENDIENTE', 'Pendiente por Revisión'),
+        ('COMPLETADO', 'Completado'),
+        ('CANCELADO', 'Cancelado'),
+    ]
+    id_pedido_salida = models.AutoField(primary_key=True)
+    codigo_pedido = models.CharField(max_length=50, unique=True, verbose_name="Código de Pedido de Salida")
+    solicitante = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='pedidos_salida_solicitados',
+        verbose_name="Solicitante",
+    )
+    revisor = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='pedidos_salida_revisados',
+        verbose_name="Revisado por",
+    )
+    proveedor = models.ForeignKey(
+        Proveedor,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        verbose_name="Proveedor / Destinatario",
+    )
+    fecha_creacion = models.DateTimeField(default=timezone.now, verbose_name="Fecha de Creación")
+    fecha_revision = models.DateTimeField(null=True, blank=True, verbose_name="Fecha de Revisión")
+    estado = models.CharField(max_length=20, choices=ESTADO_CHOICES, default='PENDIENTE', verbose_name="Estado")
+    observaciones = models.TextField(blank=True, verbose_name="Observaciones")
+
+    def __str__(self):
+        return f"Pedido Salida {self.codigo_pedido} ({self.get_estado_display()})"
+
+    class Meta:
+        verbose_name = "Pedido de Salida"
+        verbose_name_plural = "Pedidos de Salida"
+        ordering = ['-fecha_creacion']
+
+
+class DetallePedidoSalida(models.Model):
+    id_detalle = models.AutoField(primary_key=True)
+    pedido = models.ForeignKey(PedidoSalida, on_delete=models.CASCADE, related_name='detalles')
+    producto = models.ForeignKey(Inventario, on_delete=models.CASCADE, verbose_name="Producto")
+    cantidad = models.IntegerField(verbose_name="Cantidad")
+    unidad_empaque = models.CharField(max_length=20, choices=UnidadEmpaqueChoices.choices, verbose_name="Tipo de Empaque")
+    cantidad_empaques = models.FloatField(verbose_name="Cantidad de Empaques")
+    cantidad_por_empaque = models.IntegerField(verbose_name="Cantidad por Empaque", default=1)
+
+    def __str__(self):
+        return f"{self.cantidad} {self.unidad_empaque} de {self.producto.nombre_producto}"

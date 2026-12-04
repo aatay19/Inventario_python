@@ -10,10 +10,19 @@ from django import forms
 from .auth import (
     eliminar_permitido,
     es_almacenista_o_superior,
+    es_aprobador_salida,
     es_inventario_acceso,
     es_pleno_acceso,
 )
-from ..models import MovimientosInventario, Inventario, Proveedor, HistorialProveedoresNotas, PedidoCompra
+from ..models import (
+    DetallePedidoSalida,
+    HistorialProveedoresNotas,
+    Inventario,
+    MovimientosInventario,
+    PedidoCompra,
+    PedidoSalida,
+    Proveedor,
+)
 from ..forms import MovimientosInventarioForm, HistorialProveedoresNotasForm
 from ..servicios_inventario import revertir_movimiento, aplicar_movimiento
 
@@ -231,64 +240,305 @@ def movimientos_salida_confirmar(request):
 @login_required
 @user_passes_test(es_almacenista_o_superior, login_url='index')
 def movimientos_salida_procesar(request):
+    """Carga un pedido de salida en estado PENDIENTE para su posterior revisión y aprobación."""
     if request.method == 'POST':
         producto_ids = request.POST.getlist('producto_id[]')
         unidades_empaque = request.POST.getlist('unidad_empaque[]')
         cants_empaques = request.POST.getlist('cant_empaques[]')
         totales = request.POST.getlist('total_unidades[]')
+        cants_por_empaque = request.POST.getlist('cant_por_empaque[]')
         proveedor_id = request.POST.get('proveedor_id')
-        proveedor = None
-        if proveedor_id:
-            proveedor = Proveedor.objects.get(id=proveedor_id)
+        observaciones = request.POST.get('observaciones', '').strip()
+
+        proveedor = Proveedor.objects.filter(id=proveedor_id).first() if proveedor_id else None
         ahora = timezone.now()
-        salidas_creadas = 0
-        primer_movimiento_id = None
+        items_a_guardar = []
+
         try:
-            with transaction.atomic():
-                for i in range(len(producto_ids)):
-                    producto = Inventario.objects.get(id_producto=producto_ids[i])
-                    cant_salida = int(totales[i])
-                    if cant_salida > 0:
-                        if producto.cantidad < cant_salida:
-                            raise forms.ValidationError(f"Stock insuficiente para {producto.nombre_producto}. Disponible: {producto.cantidad}")
-                        # Crear el movimiento y descontar de forma consistente
-                        movimiento = MovimientosInventario.objects.create(
-                            producto=producto,
-                            tipo_movimiento='SALIDA',
-                            cantidad=cant_salida,
-                            unidad_empaque=unidades_empaque[i],
-                            cantidad_empaques=float(cants_empaques[i]) if cants_empaques[i] else 0.0,
-                            proveedor=proveedor,
-                            fecha_movimiento=ahora
+            for i in range(len(producto_ids)):
+                producto = Inventario.objects.get(id_producto=producto_ids[i])
+                cant_salida = int(totales[i])
+                if cant_salida > 0:
+                    if producto.cantidad < cant_salida:
+                        raise forms.ValidationError(
+                            f"Stock insuficiente para {producto.nombre_producto}. Disponible: {producto.cantidad}"
                         )
-                        if primer_movimiento_id is None:
-                            primer_movimiento_id = movimiento.id_movimiento
-                        producto.cantidad -= cant_salida
-                        producto.save(update_fields=['cantidad'])
-                        salidas_creadas += 1
-            
-            if proveedor:
-                razon_social = proveedor.razonsocial
-                msg = f'Se registraron exitosamente {salidas_creadas} salidas del inventario con descargo a {razon_social}.'
-            else:
-                razon_social = "Sin especificar"
-                msg = f'Se registraron exitosamente {salidas_creadas} salidas del inventario.'
-                
-            messages.success(request, msg)
-            request.session['ultimo_pdf_params'] = {
-                'mov': primer_movimiento_id,
-                'fecha': ahora.strftime('%Y-%m-%d %H:%M:%S.%f'),
-                'prov': razon_social,
-                'tipo': 'SALIDA'
-            }
-            return redirect('movimientos.historial_salidas')
+                    factor = (
+                        int(cants_por_empaque[i])
+                        if cants_por_empaque and i < len(cants_por_empaque) and int(cants_por_empaque[i]) > 0
+                        else (producto.cantidad_por_empaque or 1)
+                    )
+                    items_a_guardar.append({
+                        'producto': producto,
+                        'cantidad': cant_salida,
+                        'unidad_empaque': unidades_empaque[i],
+                        'cantidad_empaques': float(cants_empaques[i]) if cants_empaques[i] else 0.0,
+                        'cantidad_por_empaque': factor,
+                    })
+
+            if not items_a_guardar:
+                messages.warning(request, "Debe seleccionar al menos un producto con cantidad mayor a cero.")
+                return redirect('movimientos.salida')
+
+            with transaction.atomic():
+                codigo = f"SAL-{ahora.strftime('%Y%m%d%H%M%S')}"
+                pedido = PedidoSalida.objects.create(
+                    codigo_pedido=codigo,
+                    solicitante=request.user,
+                    proveedor=proveedor,
+                    fecha_creacion=ahora,
+                    estado='PENDIENTE',
+                    observaciones=observaciones,
+                )
+                for item in items_a_guardar:
+                    DetallePedidoSalida.objects.create(
+                        pedido=pedido,
+                        producto=item['producto'],
+                        cantidad=item['cantidad'],
+                        unidad_empaque=item['unidad_empaque'],
+                        cantidad_empaques=item['cantidad_empaques'],
+                        cantidad_por_empaque=item['cantidad_por_empaque'],
+                    )
+
+            messages.success(
+                request,
+                f'Pedido de salida {pedido.codigo_pedido} cargado con {len(items_a_guardar)} producto(s). '
+                'Pendiente de chequeo y aprobación por Supervisor, Administrador o Soporte.'
+            )
+            return redirect('movimientos.pedidos_salida')
         except forms.ValidationError as e:
             messages.error(request, str(e))
             return redirect('movimientos.salida')
         except Exception as e:
-            messages.error(request, f'Error al procesar las salidas: {str(e)}')
+            messages.error(request, f'Error al cargar el pedido de salida: {str(e)}')
             return redirect('movimientos.salida')
     return redirect('movimientos.index')
+
+
+@login_required
+@user_passes_test(es_almacenista_o_superior, login_url='index')
+def movimientos_pedidos_salida_index(request):
+    """Lista los pedidos de salida cargados (pendientes, completados y cancelados)."""
+    estado = request.GET.get('estado', '').strip()
+    q = request.GET.get('q', '').strip()
+
+    qs = PedidoSalida.objects.select_related('solicitante', 'revisor', 'proveedor').prefetch_related('detalles')
+    if estado in ('PENDIENTE', 'COMPLETADO', 'CANCELADO'):
+        qs = qs.filter(estado=estado)
+    if q:
+        qs = qs.filter(
+            Q(codigo_pedido__icontains=q) |
+            Q(solicitante__username__icontains=q) |
+            Q(proveedor__razonsocial__icontains=q)
+        )
+
+    paginator = Paginator(qs, 15)
+    page_obj = paginator.get_page(request.GET.get('page'))
+    pendientes_count = PedidoSalida.objects.filter(estado='PENDIENTE').count()
+
+    return render(request, 'movimientos/pedidos_salida.html', {
+        'page_obj': page_obj,
+        'estado': estado,
+        'q': q,
+        'pendientes_count': pendientes_count,
+        'puede_aprobar': es_aprobador_salida(request.user),
+    })
+
+
+@login_required
+@user_passes_test(es_almacenista_o_superior, login_url='index')
+def movimientos_revisar_pedido_salida(request, pedido_id):
+    """Permite a supervisor/admin/soporte chequear, corregir y aprobar un pedido de salida."""
+    from ..models import UnidadEmpaqueChoices
+
+    pedido = get_object_or_404(
+        PedidoSalida.objects.select_related('solicitante', 'revisor', 'proveedor'),
+        pk=pedido_id,
+    )
+    puede_aprobar = es_aprobador_salida(request.user)
+    solo_lectura = (pedido.estado != 'PENDIENTE') or (not puede_aprobar)
+
+    if request.method == 'POST':
+        if not puede_aprobar:
+            messages.error(request, "No tiene permisos para aprobar o modificar pedidos de salida.")
+            return redirect('movimientos.pedidos_salida')
+
+        accion = request.POST.get('accion', '').strip()
+        observaciones = request.POST.get('observaciones', '').strip()
+        proveedor_id = request.POST.get('proveedor_id')
+        proveedor = Proveedor.objects.filter(id=proveedor_id).first() if proveedor_id else None
+        ahora = timezone.now()
+
+        try:
+            with transaction.atomic():
+                pedido_lock = PedidoSalida.objects.select_for_update().get(pk=pedido.pk)
+                if pedido_lock.estado != 'PENDIENTE':
+                    messages.warning(request, f"El pedido {pedido_lock.codigo_pedido} ya fue procesado.")
+                    return redirect('movimientos.pedidos_salida')
+
+                if accion == 'cancelar':
+                    pedido_lock.estado = 'CANCELADO'
+                    pedido_lock.revisor = request.user
+                    pedido_lock.fecha_revision = ahora
+                    pedido_lock.observaciones = observaciones
+                    pedido_lock.save()
+                    messages.info(request, f"Pedido de salida {pedido_lock.codigo_pedido} cancelado.")
+                    return redirect('movimientos.pedidos_salida')
+
+                if accion not in ('aprobar', 'corregir'):
+                    messages.error(request, "Acción no válida.")
+                    return redirect('movimientos.revisar_pedido_salida', pedido_id=pedido.pk)
+
+                detalle_ids = request.POST.getlist('detalle_id[]')
+                cantidades = request.POST.getlist('cantidad[]')
+                unidades_empaque = request.POST.getlist('unidad_empaque[]')
+                cants_por_empaque = request.POST.getlist('cant_por_empaque[]')
+
+                nuevo_prod_ids = request.POST.getlist('nuevo_producto_id[]')
+                nuevo_cantidades = request.POST.getlist('nuevo_cantidad[]')
+                nuevo_unidades = request.POST.getlist('nuevo_unidad_empaque[]')
+                nuevo_factores = request.POST.getlist('nuevo_cant_por_empaque[]')
+
+                detalles_validos = []
+
+                for i in range(len(detalle_ids)):
+                    detalle = DetallePedidoSalida.objects.select_related('producto').get(
+                        pk=detalle_ids[i], pedido=pedido_lock
+                    )
+                    cant_aprobada = int(cantidades[i]) if i < len(cantidades) and cantidades[i] else 0
+                    if cant_aprobada <= 0:
+                        detalle.delete()
+                        continue
+
+                    factor = (
+                        int(cants_por_empaque[i])
+                        if i < len(cants_por_empaque) and cants_por_empaque[i] and int(cants_por_empaque[i]) > 0
+                        else (detalle.cantidad_por_empaque or 1)
+                    )
+                    unidad = unidades_empaque[i] if i < len(unidades_empaque) else detalle.unidad_empaque
+                    cant_empaques = round(cant_aprobada / factor, 2) if factor > 0 else 0.0
+
+                    producto = Inventario.objects.select_for_update().get(pk=detalle.producto_id)
+                    if producto.cantidad < cant_aprobada:
+                        raise forms.ValidationError(
+                            f"Stock insuficiente para {producto.nombre_producto}. Disponible: {producto.cantidad}"
+                        )
+
+                    detalle.cantidad = cant_aprobada
+                    detalle.unidad_empaque = unidad
+                    detalle.cantidad_por_empaque = factor
+                    detalle.cantidad_empaques = cant_empaques
+                    detalle.save()
+                    detalles_validos.append((detalle, producto))
+
+                for i in range(len(nuevo_prod_ids)):
+                    cant_nueva = int(nuevo_cantidades[i]) if i < len(nuevo_cantidades) and nuevo_cantidades[i] else 0
+                    if cant_nueva <= 0:
+                        continue
+                    producto = Inventario.objects.select_for_update().get(pk=nuevo_prod_ids[i])
+                    if producto.cantidad < cant_nueva:
+                        raise forms.ValidationError(
+                            f"Stock insuficiente para {producto.nombre_producto}. Disponible: {producto.cantidad}"
+                        )
+                    factor = (
+                        int(nuevo_factores[i])
+                        if i < len(nuevo_factores) and nuevo_factores[i] and int(nuevo_factores[i]) > 0
+                        else (producto.cantidad_por_empaque or 1)
+                    )
+                    unidad = nuevo_unidades[i] if i < len(nuevo_unidades) else producto.unidad_empaque
+                    cant_empaques = round(cant_nueva / factor, 2) if factor > 0 else 0.0
+                    detalle = DetallePedidoSalida.objects.create(
+                        pedido=pedido_lock,
+                        producto=producto,
+                        cantidad=cant_nueva,
+                        unidad_empaque=unidad,
+                        cantidad_por_empaque=factor,
+                        cantidad_empaques=cant_empaques,
+                    )
+                    detalles_validos.append((detalle, producto))
+
+                if not detalles_validos:
+                    raise forms.ValidationError(
+                        "El pedido debe tener al menos un producto con cantidad mayor a cero."
+                    )
+
+                pedido_lock.proveedor = proveedor
+                pedido_lock.observaciones = observaciones
+
+                if accion == 'corregir':
+                    pedido_lock.save()
+                    messages.success(
+                        request,
+                        f"Correcciones guardadas en el pedido {pedido_lock.codigo_pedido}. "
+                        "El pedido sigue pendiente de aprobación."
+                    )
+                    return redirect('movimientos.revisar_pedido_salida', pedido_id=pedido.pk)
+
+                salidas_creadas = 0
+                primer_movimiento_id = None
+                for detalle, producto in detalles_validos:
+                    movimiento = MovimientosInventario.objects.create(
+                        producto=producto,
+                        tipo_movimiento='SALIDA',
+                        cantidad=detalle.cantidad,
+                        unidad_empaque=detalle.unidad_empaque,
+                        cantidad_empaques=detalle.cantidad_empaques,
+                        proveedor=proveedor,
+                        fecha_movimiento=ahora,
+                    )
+                    aplicar_movimiento(movimiento)
+                    if primer_movimiento_id is None:
+                        primer_movimiento_id = movimiento.id_movimiento
+                    salidas_creadas += 1
+
+                pedido_lock.estado = 'COMPLETADO'
+                pedido_lock.revisor = request.user
+                pedido_lock.fecha_revision = ahora
+                pedido_lock.save()
+
+            razon_social = proveedor.razonsocial if proveedor else "Sin especificar"
+            messages.success(
+                request,
+                f"Pedido {pedido.codigo_pedido} aprobado: se procesaron {salidas_creadas} salida(s) en inventario."
+            )
+            request.session['ultimo_pdf_params'] = {
+                'mov': primer_movimiento_id,
+                'fecha': ahora.strftime('%Y-%m-%d %H:%M:%S.%f'),
+                'prov': razon_social,
+                'tipo': 'SALIDA',
+            }
+            return redirect('movimientos.historial_salidas')
+        except forms.ValidationError as e:
+            messages.error(request, str(e))
+            return redirect('movimientos.revisar_pedido_salida', pedido_id=pedido.pk)
+        except Exception as e:
+            messages.error(request, f"Error al procesar el pedido de salida: {str(e)}")
+            return redirect('movimientos.revisar_pedido_salida', pedido_id=pedido.pk)
+
+    detalles = pedido.detalles.select_related('producto').all()
+    proveedores = Proveedor.objects.all().order_by('razonsocial')
+    productos_json = []
+    if not solo_lectura:
+        productos_json = [
+            {
+                'id': p.id_producto,
+                'nombre': str(p.nombre_producto or ''),
+                'codigo': str(p.codigo_producto or ''),
+                'stock': p.cantidad,
+                'id_unidad_default': p.unidad_empaque,
+                'cant_por_empaque': p.cantidad_por_empaque or 1,
+            }
+            for p in Inventario.objects.all().order_by('nombre_producto')
+        ]
+    return render(request, 'movimientos/revisar_pedido_salida.html', {
+        'pedido': pedido,
+        'detalles': detalles,
+        'proveedores': proveedores,
+        'unidades_choices': UnidadEmpaqueChoices.choices,
+        'solo_lectura': solo_lectura,
+        'puede_aprobar': puede_aprobar,
+        'productos_json': productos_json,
+    })
 
 @login_required
 @user_passes_test(es_pleno_acceso, login_url='index')

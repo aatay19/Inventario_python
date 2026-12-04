@@ -32,7 +32,8 @@
                 <i class="bi bi-chevron-right small arrow-icon"></i>
             </a>
             <ul class="submenu list-unstyled ms-3 mt-1 rounded">
-                <li><a class="nav-link small py-2" href="{% url 'movimientos.salida' %}">➤ Generar Salida</a></li>
+                <li><a class="nav-link small py-2" href="{% url 'movimientos.salida' %}">➤ Cargar Pedido de Salida</a></li>
+                <li><a class="nav-link small py-2" href="{% url 'movimientos.pedidos_salida' %}">➤ Revisar / Aprobar Salidas</a></li>
                 <li><a class="nav-link small py-2" href="{% url 'movimientos.historial_salidas' %}">➤ Historial
                         Salidas</a></li>
             </ul>
@@ -133,7 +134,8 @@
                     </a>
                     <ul class="submenu list-unstyled ms-3 mt-1 rounded">
                         {% if user.perfilusuario.rol|lower != 'supervisor_cuadre_caja' %}
-                        <li><a class="nav-link small py-2" href="{% url 'movimientos.salida' %}">➤ Generar Salida</a></li>
+                        <li><a class="nav-link small py-2" href="{% url 'movimientos.salida' %}">➤ Cargar Pedido de Salida</a></li>
+                        <li><a class="nav-link small py-2" href="{% url 'movimientos.pedidos_salida' %}">➤ Revisar / Aprobar Salidas</a></li>
                         {% endif %}
                         <li><a class="nav-link small py-2" href="{% url 'movimientos.historial_salidas' %}">➤ Historial
                                 Salidas</a></li>
