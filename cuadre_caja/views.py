@@ -99,7 +99,16 @@ logger = logging.getLogger(__name__)
 
 # Campos que envía cada fila del formset de transacciones. Se usan para
 # reconocer y renumerar las filas del POST antes de validarlas.
-CAMPOS_TRANSACCION = ("metodo_pago", "banco", "monto", "ref", "notas", "DELETE")
+CAMPOS_TRANSACCION = (
+    "metodo_pago",
+    "banco",
+    "monto",
+    "ref",
+    "notas",
+    "confirmado_banco",
+    "confirmado_por",
+    "DELETE",
+)
 _RE_CLAVE_TRANSACCION = re.compile(
     r"^transacciones-([^-]+)-(" + "|".join(CAMPOS_TRANSACCION) + r")$"
 )
