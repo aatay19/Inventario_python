@@ -620,7 +620,14 @@ def _proteger_notas_pago_movil(post):
 def _fila_egreso_tiene_datos(form):
     """True si la fila de movimiento tiene algo escrito, aunque el tipo sea inválido."""
     for campo in (
-        "tipo", "moneda", "monto", "cedula", "telefono", "banco", "referencia"
+        "tipo",
+        "moneda",
+        "monto",
+        "cedula",
+        "telefono",
+        "banco",
+        "referencia",
+        "motivo",
     ):
         valor = form.data.get(form.add_prefix(campo), "")
         if str(valor or "").strip():
@@ -631,7 +638,8 @@ def _fila_egreso_tiene_datos(form):
 # Campos del movimiento que se conservan en el borrador (la imagen no se puede
 # serializar en JSON: el navegador no permite restaurar un archivo ya elegido).
 CAMPOS_MOVIMIENTO_BORRADOR = (
-    "tipo", "moneda", "cedula", "telefono", "banco", "monto", "referencia"
+    "tipo", "moneda", "cedula", "telefono", "banco", "monto", "referencia",
+    "motivo", "confirmado_por",
 )
 LONGITUDES_MOVIMIENTO_BORRADOR = {
     "tipo": 12,
@@ -640,6 +648,8 @@ LONGITUDES_MOVIMIENTO_BORRADOR = {
     "telefono": 30,
     "banco": 100,
     "referencia": 100,
+    "motivo": 200,
+    "confirmado_por": 100,
 }
 
 
@@ -664,7 +674,14 @@ def _normalizar_movimientos(lista, limite=500):
         if not fila["moneda"]:
             fila["moneda"] = MONEDA_BS
         if not any(
-            [monto > 0, fila["cedula"], fila["telefono"], fila["banco"], fila["referencia"]]
+            [
+                monto > 0,
+                fila["cedula"],
+                fila["telefono"],
+                fila["banco"],
+                fila["referencia"],
+                fila["motivo"],
+            ]
         ):
             continue
         resultado.append(fila)
@@ -1010,6 +1027,8 @@ def _serializar_movimientos(cierre):
             "banco": e.banco,
             "monto": f"{e.monto:.2f}",
             "referencia": e.referencia,
+            "motivo": e.motivo,
+            "confirmado_por": e.confirmado_por,
         }
         for e in cierre.egresos.all()
     ]
@@ -1894,6 +1913,7 @@ def cerrar_caja(request, caja_id, turno=None):
     rol = getattr(getattr(request.user, "perfilusuario", None), "rol", "") or ""
     puede_editar_notas_pago_movil = es_supervisor_o_superior(request.user)
     puede_confirmar_banco = _es_admin_o_soporte(request.user)
+    puede_editar_confirmado_por = es_supervisor_o_superior(request.user)
     puede_eliminar_transacciones = request.user.is_superuser or rol.lower() in {
         "supervisor_cuadre_caja",
         "supervisor_caja",
@@ -1931,6 +1951,7 @@ def cerrar_caja(request, caja_id, turno=None):
             "puede_eliminar_transacciones": puede_eliminar_transacciones,
             "puede_editar_notas_pago_movil": puede_editar_notas_pago_movil,
             "puede_confirmar_banco": puede_confirmar_banco,
+            "puede_editar_confirmado_por": puede_editar_confirmado_por,
             "novedades_iniciales": novedades_iniciales,
             "metodos_etiquetas": {
                 valor: etiqueta for valor, etiqueta in MetodoPagoChoices.choices

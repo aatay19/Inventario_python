@@ -392,6 +392,12 @@ class EgresoCierre(models.Model):
         default="",
         verbose_name="Referencia",
     )
+    motivo = models.CharField(
+        max_length=200,
+        blank=True,
+        default="",
+        verbose_name="Motivo",
+    )
     confirmado_banco = models.CharField(
         max_length=2,
         choices=[("SI", "Sí"), ("NO", "No")],

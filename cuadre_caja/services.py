@@ -358,10 +358,15 @@ def registrar_movimiento_sesion(
                 conservar_confirmado_por=not es_supervisor_o_superior(usuario),
             )
         if movimientos is not None:
-            # Los movimientos no llevan confirmación en el formulario: se
-            # conserva siempre la que se haya marcado desde la revisión de banco.
+            # El estado del banco solo lo cambia la revisión de banco, así que
+            # se conserva siempre. El nombre "confirmado por" del vuelto solo lo
+            # editan las supervisoras; la cajera conserva el que ya estaba.
             _reemplazar_egresos(
-                cierre, movimientos, usuario, _confirmaciones_egresos(cierre)
+                cierre,
+                movimientos,
+                usuario,
+                _confirmaciones_egresos(cierre),
+                conservar_confirmado_por=not es_supervisor_o_superior(usuario),
             )
         if novedades is not None:
             _reemplazar_novedades(cierre, novedades, usuario)
@@ -433,6 +438,7 @@ def _reemplazar_egresos(
     movimientos: list,
     usuario: User,
     confirmaciones_previas: dict | None = None,
+    conservar_confirmado_por: bool = True,
 ) -> None:
     cierre.egresos.all().delete()
     nuevos = []
@@ -453,16 +459,21 @@ def _reemplazar_egresos(
         telefono = str(item.get("telefono") or "")[:30]
         banco = str(item.get("banco") or "")[:100]
         referencia = str(item.get("referencia") or "")[:100]
-        if not any([monto > 0, cedula, telefono, banco, referencia]):
+        motivo = str(item.get("motivo") or "")[:200]
+        confirmado_por = str(item.get("confirmado_por") or "").strip()[:100]
+        if not any([monto > 0, cedula, telefono, banco, referencia, motivo]):
             continue
-        confirmado_banco = confirmado_por = ""
+        confirmado_banco = ""
         if confirmaciones_previas is not None:
             clave = _clave_confirmacion_egreso(
                 tipo, banco, moneda, monto, referencia
             )
-            confirmado_banco, confirmado_por = confirmaciones_previas.get(
+            banco_previo, por_previo = confirmaciones_previas.get(
                 clave, ("", "")
             )
+            confirmado_banco = banco_previo
+            if conservar_confirmado_por or "confirmado_por" not in item:
+                confirmado_por = por_previo
         nuevos.append(
             EgresoCierre(
                 cierre=cierre,
@@ -473,6 +484,7 @@ def _reemplazar_egresos(
                 moneda=moneda,
                 monto=monto if monto > 0 else Decimal("0.00"),
                 referencia=referencia,
+                motivo=motivo,
                 confirmado_banco=confirmado_banco,
                 confirmado_por=confirmado_por,
                 creado_por=usuario,
@@ -579,16 +591,30 @@ def cerrar_sesion_caja(
         egresos_formset.save()
         for egreso in egresos_formset.new_objects:
             egreso.creado_por = usuario
+        if egresos_formset.new_objects:
+            EgresoCierre.objects.bulk_update(
+                egresos_formset.new_objects, ["creado_por"]
+            )
+
+        # El estado del banco no se edita en este formulario: se conserva el que
+        # ya estuviera registrado. El nombre "confirmado por" solo lo cambian
+        # las supervisoras; la cajera conserva el anterior. "Motivo" sí se
+        # guarda siempre desde el formulario.
+        egresos_guardados = list(cierre.egresos.all())
+        campos_restaurados = ["confirmado_banco"]
+        if not puede_editar_confirmado_por:
+            campos_restaurados.append("confirmado_por")
+        for egreso in egresos_guardados:
             clave = _clave_confirmacion_egreso(
                 egreso.tipo, egreso.banco, egreso.moneda, egreso.monto, egreso.referencia
             )
-            egreso.confirmado_banco, egreso.confirmado_por = confirmaciones_egresos.get(
-                clave, ("", "")
-            )
-        if egresos_formset.new_objects:
+            banco_previo, por_previo = confirmaciones_egresos.get(clave, ("", ""))
+            egreso.confirmado_banco = banco_previo
+            if not puede_editar_confirmado_por:
+                egreso.confirmado_por = por_previo
+        if egresos_guardados:
             EgresoCierre.objects.bulk_update(
-                egresos_formset.new_objects,
-                ["creado_por", "confirmado_banco", "confirmado_por"],
+                egresos_guardados, campos_restaurados
             )
 
         cierre.transacciones.all().delete()
@@ -954,6 +980,8 @@ _CAMPOS_AUDITORIA_EGRESO = (
     "moneda",
     "monto",
     "referencia",
+    "motivo",
+    "confirmado_por",
     "imagen",
 )
 

@@ -653,6 +653,8 @@
                                                     <th style="min-width:140px;">Banco</th>
                                                     <th class="text-end" style="min-width:120px;">Monto (Bs)</th>
                                                     <th style="min-width:140px;">Referencia</th>
+                                                    <th style="min-width:160px;">Motivo</th>
+                                                    <th style="min-width:150px;">Confirmado por</th>
                                                     <th style="min-width:170px;">Imagen</th>
                                                     <th style="width:44px;"></th>
                                                 </tr>
@@ -693,6 +695,14 @@
                                                     <td>
                                                         {{ f.referencia }}
                                                         {% for e in f.referencia.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+                                                    </td>
+                                                    <td>
+                                                        {{ f.motivo }}
+                                                        {% for e in f.motivo.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+                                                    </td>
+                                                    <td>
+                                                        {{ f.confirmado_por }}
+                                                        {% for e in f.confirmado_por.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
                                                     </td>
                                                     <td>
                                                         {{ f.imagen }}
@@ -764,6 +774,8 @@
                             <td>{{ egresos_formset.empty_form.banco }}</td>
                             <td>{{ egresos_formset.empty_form.monto }}</td>
                             <td>{{ egresos_formset.empty_form.referencia }}</td>
+                            <td>{{ egresos_formset.empty_form.motivo }}</td>
+                            <td>{{ egresos_formset.empty_form.confirmado_por }}</td>
                             <td>{{ egresos_formset.empty_form.imagen }}</td>
                             <td class="text-center">
                                 <span class="d-none">{{ egresos_formset.empty_form.DELETE }}</span>
@@ -1028,6 +1040,9 @@
         const puedeEditarNotasPagoMovil = {{ puede_editar_notas_pago_movil|yesno:"true,false" }};
         // Solo admin/soporte pueden cambiar el estado "Confirmado" del banco.
         const puedeConfirmarBanco = {{ puede_confirmar_banco|yesno:"true,false" }};
+        // El nombre "confirmado por" del vuelto solo lo editan las supervisoras;
+        // la cajera lo ve, pero el servidor conserva el que ya estaba guardado.
+        const puedeEditarConfirmadoPor = {{ puede_editar_confirmado_por|yesno:"true,false" }};
         const METODOS_NOTA_BANCO = new Set(['PAGO_MOVIL', 'TRANSFERENCIA', 'CASHEA', 'ZELLE']);
         function esMetodoNotaBanco(metodo) {
             return METODOS_NOTA_BANCO.has(String(metodo || '').trim());
@@ -1258,7 +1273,9 @@
                     telefono: m.telefono || '',
                     banco: m.banco || '',
                     monto: numero(m.monto).toFixed(2),
-                    referencia: m.referencia || ''
+                    referencia: m.referencia || '',
+                    motivo: m.motivo || '',
+                    confirmado_por: m.confirmado_por || ''
                 };
             }));
         }
@@ -1496,14 +1513,17 @@
                     telefono: valor('telefono'),
                     banco: valor('banco'),
                     monto: valor('monto'),
-                    referencia: valor('referencia')
+                    referencia: valor('referencia'),
+                    motivo: valor('motivo'),
+                    confirmado_por: valor('confirmado_por')
                 };
                 if (
                     !numero(movimiento.monto) &&
                     !String(movimiento.cedula).trim() &&
                     !String(movimiento.telefono).trim() &&
                     !String(movimiento.banco).trim() &&
-                    !String(movimiento.referencia).trim()
+                    !String(movimiento.referencia).trim() &&
+                    !String(movimiento.motivo).trim()
                 ) {
                     return;
                 }
@@ -1951,6 +1971,16 @@
             firmaGuardada = firmaTransacciones(ultimoGuardado);
         }
 
+        function aplicarPermisoConfirmadoPor(fila) {
+            const filas = fila
+                ? [fila]
+                : document.querySelectorAll('.cuerpo-egreso tr.fila-egreso');
+            filas.forEach(function (tr) {
+                const select = tr.querySelector('select[name$="-confirmado_por"]');
+                if (select) select.disabled = !puedeEditarConfirmadoPor;
+            });
+        }
+
         function insertarFilaMovimiento(cuerpo, tipo) {
             const plantilla = tipo === 'FONDO' ? plantillaEgresoFondo : plantillaEgreso;
             if (!plantilla || !totalFormsEgresos) return null;
@@ -1960,6 +1990,7 @@
                 .replace(/__tipo__/g, tipo);
             cuerpo.insertAdjacentHTML('beforeend', html);
             totalFormsEgresos.value = indice + 1;
+            aplicarPermisoConfirmadoPor(cuerpo.lastElementChild);
             return cuerpo.lastElementChild;
         }
 
@@ -1978,9 +2009,21 @@
                 if (!cuerpo || cuerpo.dataset.corregir) return;
                 const fila = insertarFilaMovimiento(cuerpo, tipo);
                 if (!fila) return;
-                ['cedula', 'telefono', 'banco', 'monto', 'referencia'].forEach(function (campo) {
+                ['cedula', 'telefono', 'banco', 'monto', 'referencia', 'motivo', 'confirmado_por'].forEach(function (campo) {
                     const input = fila.querySelector('[name$="-' + campo + '"]');
-                    if (input) input.value = movimiento[campo] || '';
+                    if (!input) return;
+                    const valorCampo = movimiento[campo] || '';
+                    // Los nombres heredados que ya no están en la lista de
+                    // supervisoras se conservan agregando la opción.
+                    if (input.tagName === 'SELECT' && valorCampo && !Array.prototype.some.call(input.options, function (opcion) {
+                        return opcion.value === valorCampo;
+                    })) {
+                        const opcion = document.createElement('option');
+                        opcion.value = valorCampo;
+                        opcion.textContent = valorCampo;
+                        input.appendChild(opcion);
+                    }
+                    input.value = valorCampo;
                 });
             });
 
@@ -2466,6 +2509,8 @@
             reindexarImagenes();
             actualizarImagenes();
         }
+
+        aplicarPermisoConfirmadoPor();
 
         form.addEventListener('submit', function (evento) {
             evento.preventDefault();

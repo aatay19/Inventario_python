@@ -400,6 +400,8 @@
                                     <th style="min-width: 85px;">Moneda</th>
                                     <th class="text-end" style="min-width: 110px;">Monto</th>
                                     <th style="min-width: 120px;">Referencia</th>
+                                    <th style="min-width: 150px;">Motivo</th>
+                                    <th style="min-width: 140px;">Confirmado por</th>
                                     <th style="min-width: 150px;">Imagen</th>
                                     <th class="text-center" style="width: 56px;">Quitar</th>
                                 </tr>
@@ -437,6 +439,14 @@
                                         {% for error in eform.referencia.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
                                     </td>
                                     <td>
+                                        {{ eform.motivo }}
+                                        {% for error in eform.motivo.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                                    </td>
+                                    <td>
+                                        {{ eform.confirmado_por }}
+                                        {% for error in eform.confirmado_por.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                                    </td>
+                                    <td>
                                         {% if eform.instance.pk and eform.instance.imagen %}
                                         <div class="mb-1 small">
                                             <a href="{{ eform.instance.imagen.url }}" target="_blank" rel="noopener"><i class="bi bi-image"></i> Ver actual</a>
@@ -456,7 +466,7 @@
                                 </tr>
                                 {% empty %}
                                 <tr id="fila-sin-egresos">
-                                    <td colspan="9" class="text-center text-muted py-3">Sin egresos ni salidas registrados.</td>
+                                    <td colspan="11" class="text-center text-muted py-3">Sin egresos ni salidas registrados.</td>
                                 </tr>
                                 {% endfor %}
                             </tbody>
@@ -502,6 +512,8 @@
                                placeholder="Nro. de referencia" maxlength="100" inputmode="numeric"
                                oninput="this.value=this.value.replace(/\D/g,'')">
                     </td>
+                    <td>{{ egresos_formset.empty_form.motivo }}</td>
+                    <td>{{ egresos_formset.empty_form.confirmado_por }}</td>
                     <td>
                         <input type="file" name="egresos-__prefix__-imagen" class="form-control form-control-sm" accept="image/*">
                     </td>
@@ -876,7 +888,7 @@
             if (!fila) return;
             const tipoEl = fila.querySelector('select[name$="-tipo"]');
             const esFondo = tipoEl && tipoEl.value === 'FONDO';
-            ['cedula', 'telefono', 'banco', 'referencia', 'imagen'].forEach(function (campo) {
+            ['cedula', 'telefono', 'banco', 'referencia', 'motivo', 'confirmado_por', 'imagen'].forEach(function (campo) {
                 const input = fila.querySelector('[name$="-' + campo + '"]');
                 if (!input) return;
                 const celda = input.closest('td');

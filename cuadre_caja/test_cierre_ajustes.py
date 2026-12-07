@@ -132,6 +132,8 @@ def _post_cierre(
                 f"egresos-{indice}-moneda": fila.get("moneda", "BS"),
                 f"egresos-{indice}-monto": fila["monto"],
                 f"egresos-{indice}-referencia": fila.get("referencia", ""),
+                f"egresos-{indice}-motivo": fila.get("motivo", ""),
+                f"egresos-{indice}-confirmado_por": fila.get("confirmado_por", ""),
             }
         )
 
@@ -288,6 +290,46 @@ class CierreAtomicoTests(TestCase):
         self.assertEqual(cierre.estado, EstadoSesionChoices.CERRADA)
         self.assertEqual(cierre.cerrado_por, self.usuario)
         self.assertIsNotNone(cierre.cerrado_en)
+
+    def test_guarda_motivo_y_confirmado_por_del_vuelto(self):
+        hoy = timezone.localdate()
+        sesion = abrir_o_obtener_sesion(
+            caja=self.caja,
+            fecha=hoy,
+            turno="AM",
+            usuario=self.usuario,
+            nombre_cajera="Ana Pérez",
+        )
+        datos = _post_cierre(
+            transacciones=[{"metodo_pago": "EFECTIVO_BS", "monto": "100.00"}],
+            egresos=[
+                {
+                    "tipo": "EGRESO",
+                    "monto": "30.00",
+                    "moneda": "BS",
+                    "motivo": "Pago al proveedor",
+                    "confirmado_por": "Barbara",
+                }
+            ],
+        )
+        (
+            cierre_form,
+            egresos_fs,
+            trans_fs,
+            imagenes_fs,
+        ) = _formularios_cierre(self.caja, datos, instance=sesion)
+        cierre = cerrar_sesion_caja(
+            cierre_id=sesion.id,
+            usuario=self.usuario,
+            cierre_form=cierre_form,
+            egresos_formset=egresos_fs,
+            transacciones_formset=trans_fs,
+            imagenes_formset=imagenes_fs,
+        )
+
+        egreso = cierre.egresos.get()
+        self.assertEqual(egreso.motivo, "Pago al proveedor")
+        self.assertEqual(egreso.confirmado_por, "Barbara")
 
     def test_un_fallo_al_guardar_transacciones_revierte_todo(self):
         hoy = timezone.localdate()
@@ -1694,6 +1736,8 @@ class CajeraNoModificaConfirmacionesTests(TestCase):
                     "monto": "40.00",
                     "banco": "Banesco",
                     "referencia": "999",
+                    "motivo": "Vuelto del turno",
+                    "confirmado_por": "Barbara",
                 }
             ],
             "novedades": [],
@@ -1727,6 +1771,9 @@ class CajeraNoModificaConfirmacionesTests(TestCase):
 
         egreso = EgresoCierre.objects.get(cierre=self.sesion, referencia="999")
         self.assertEqual(egreso.confirmado_banco, "SI")
+        # La cajera no puede cambiar el nombre del vuelto, pero sí su motivo.
+        self.assertEqual(egreso.confirmado_por, "")
+        self.assertEqual(egreso.motivo, "Vuelto del turno")
 
     def test_cierre_conserva_confirmaciones_y_descarta_las_enviadas(self):
         datos = _post_cierre(
@@ -1790,6 +1837,33 @@ class CajeraNoModificaConfirmacionesTests(TestCase):
 
         egreso = EgresoCierre.objects.get(cierre=self.sesion, referencia="999")
         self.assertEqual(egreso.confirmado_banco, "SI")
+
+    def test_cierre_guarda_el_motivo_del_vuelto_y_conserva_el_nombre(self):
+        datos = _post_cierre(
+            transacciones=[{"metodo_pago": "EFECTIVO_BS", "monto": "100.00"}],
+            egresos=[
+                {
+                    "tipo": "EGRESO",
+                    "banco": "Banesco",
+                    "moneda": "BS",
+                    "monto": "40.00",
+                    "referencia": "999",
+                    "motivo": "Cambio de turno",
+                    "confirmado_por": "Barbara",
+                }
+            ],
+        )
+        respuesta = self.client.post(
+            reverse("cuadre_caja:cerrar_caja_turno", args=[self.caja.id, "AM"]),
+            datos,
+        )
+        self.assertEqual(respuesta.status_code, 302, respuesta.content)
+
+        egreso = EgresoCierre.objects.get(cierre=self.sesion, referencia="999")
+        self.assertEqual(egreso.motivo, "Cambio de turno")
+        self.assertEqual(egreso.confirmado_banco, "SI")
+        # El nombre enviado por la cajera se descarta.
+        self.assertEqual(egreso.confirmado_por, "")
 
     def test_cajera_no_puede_cambiar_el_cuadre(self):
         self.sesion.cuadre_si_no = "SI"
@@ -1882,3 +1956,48 @@ class ConfirmadoBancoAutosaveTests(TestCase):
         )
         self.assertEqual(transaccion.confirmado_banco, "SI")
         self.assertEqual(transaccion.confirmado_por, "Maria")
+
+    def test_supervisor_guarda_motivo_y_nombre_del_vuelto_en_autosave(self):
+        supervisor = _crear_usuario(
+            "autosave_super_vuelto", rol="supervisor_cuadre_caja"
+        )
+        sesion = abrir_o_obtener_sesion(
+            caja=self.caja, fecha=self.hoy, turno="AM", usuario=supervisor
+        )
+        EgresoCierre.objects.create(
+            cierre=sesion,
+            tipo="EGRESO",
+            banco="Banesco",
+            moneda="BS",
+            monto=Decimal("40.00"),
+            referencia="999",
+        )
+        self.client.force_login(supervisor)
+
+        respuesta = self.client.post(
+            reverse("cuadre_caja:sesion_guardar", args=[self.caja.id, "AM"]),
+            data=json.dumps(
+                {
+                    "nombre_cajera": "Cajera de prueba",
+                    "transacciones": [],
+                    "movimientos": [
+                        {
+                            "tipo": "EGRESO",
+                            "moneda": "BS",
+                            "monto": "40.00",
+                            "banco": "Banesco",
+                            "referencia": "999",
+                            "motivo": "Pago al proveedor",
+                            "confirmado_por": "Maria",
+                        }
+                    ],
+                    "novedades": [],
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(respuesta.status_code, 200, respuesta.content)
+
+        egreso = EgresoCierre.objects.get(cierre=sesion, referencia="999")
+        self.assertEqual(egreso.motivo, "Pago al proveedor")
+        self.assertEqual(egreso.confirmado_por, "Maria")

@@ -275,12 +275,14 @@ class LongitudesFormulariosTests(SimpleTestCase):
                 "moneda": "BS",
                 "monto": "10.00",
                 "referencia": "1" * 101,
+                "motivo": "x" * 201,
             }
         )
         self.assertFalse(form.is_valid())
         self.assertIn("cedula", form.errors)
         self.assertIn("telefono", form.errors)
         self.assertIn("referencia", form.errors)
+        self.assertIn("motivo", form.errors)
 
     def test_motivo_del_egreso_general_maximo(self):
         form = EgresoGeneralForm(

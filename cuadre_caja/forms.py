@@ -381,6 +381,17 @@ class EgresoCierreForm(forms.ModelForm):
             }
         ),
     )
+    motivo = forms.CharField(
+        label="Motivo",
+        required=False,
+        max_length=200,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control form-control-sm",
+                "placeholder": "Motivo del vuelto",
+            }
+        ),
+    )
     imagen = forms.ImageField(
         label="Imagen",
         required=False,
@@ -399,6 +410,8 @@ class EgresoCierreForm(forms.ModelForm):
             "moneda",
             "monto",
             "referencia",
+            "motivo",
+            "confirmado_por",
             "imagen",
         ]
 
@@ -410,6 +423,30 @@ class EgresoCierreForm(forms.ModelForm):
             else (self.initial.get("banco") or getattr(self.instance, "banco", ""))
         )
         _conservar_banco_heredado(self.fields["banco"], banco)
+
+        # "Confirmado por" usa la lista de supervisoras. Se conserva cualquier
+        # nombre heredado que ya no esté en la lista para no perderlo.
+        sup_actual = (
+            self.data.get(self.add_prefix("confirmado_por"))
+            if self.is_bound
+            else (
+                self.initial.get("confirmado_por")
+                or getattr(self.instance, "confirmado_por", "")
+            )
+        )
+        sup_actual = (sup_actual or "").strip()
+        choices_sup = list(SUPERVISORA_CONFIRMACION_CHOICES)
+        if sup_actual and sup_actual not in dict(choices_sup):
+            choices_sup.append((sup_actual, sup_actual))
+        self.fields["confirmado_por"] = forms.ChoiceField(
+            label="Confirmado por",
+            required=False,
+            choices=choices_sup,
+            initial="",
+            widget=forms.Select(attrs={"class": "form-select form-select-sm"}),
+        )
+        if not self.is_bound:
+            self.initial["confirmado_por"] = sup_actual
 
     def has_changed(self):
         """Ignora las filas vacías: tipo y moneda viajan ocultos en todas ellas."""
@@ -425,6 +462,7 @@ class EgresoCierreForm(forms.ModelForm):
                 "banco",
                 "monto",
                 "referencia",
+                "motivo",
             )
         ):
             return True
