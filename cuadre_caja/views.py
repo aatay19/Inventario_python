@@ -1344,33 +1344,6 @@ def sesion_guardar(request, caja_id, turno):
     if transacciones is not None and not isinstance(transacciones, list):
         transacciones = None
 
-    if isinstance(transacciones, list) and not es_supervisor_o_superior(request.user):
-        sesion_actual = CierreCaja.objects.filter(
-            caja=caja, fecha=timezone.localdate(), turno=turno, estado="BORRADOR"
-        ).prefetch_related("transacciones").first()
-        confirmaciones_previas = {}
-        if sesion_actual:
-            for prev in sesion_actual.transacciones.all():
-                if prev.metodo_pago in METODOS_NOTA_BANCO and (
-                    prev.confirmado_banco == "SI" or (prev.confirmado_por or "").strip()
-                ):
-                    clave = (prev.metodo_pago, prev.banco, str(prev.monto), prev.ref)
-                    confirmaciones_previas[clave] = (
-                        prev.confirmado_banco or "NO",
-                        prev.confirmado_por or "",
-                    )
-        for item in transacciones:
-            if isinstance(item, dict) and item.get("metodo_pago") in METODOS_NOTA_BANCO:
-                clave = (
-                    item.get("metodo_pago") or "",
-                    item.get("banco") or "",
-                    str(_decimal(item.get("monto"), "0.01", limite=MAX_DECIMAL_14) or "0"),
-                    str(item.get("ref") or ""),
-                )
-                conf_prev, sup_prev = confirmaciones_previas.get(clave, ("NO", ""))
-                item["confirmado_por"] = sup_prev
-                item["confirmado_banco"] = "SI" if sup_prev else "NO"
-
     try:
         revision_cliente = int(payload.get("revision"))
     except (TypeError, ValueError):
@@ -1659,7 +1632,10 @@ def cerrar_caja(request, caja_id, turno=None):
             datos_post,
             prefix="transacciones",
             instance=sesion or CierreCaja(),
-            form_kwargs={"puede_editar_notas_banco": es_supervisor_o_superior(request.user)},
+            form_kwargs={
+                "puede_editar_notas_banco": es_supervisor_o_superior(request.user),
+                "puede_confirmar_banco": _es_admin_o_soporte(request.user),
+            },
         )
         imagenes_formset = ImagenCierreFormSet(
             datos_post,
@@ -1766,6 +1742,8 @@ def cerrar_caja(request, caja_id, turno=None):
                     "monto": t.monto,
                     "ref": t.ref,
                     "notas": t.notas,
+                    "confirmado_banco": t.confirmado_banco,
+                    "confirmado_por": t.confirmado_por,
                 })
             if sesion.usuario_id and sesion.usuario_id != request.user.id:
                 messages.warning(
@@ -1814,11 +1792,12 @@ def cerrar_caja(request, caja_id, turno=None):
                             "monto": datos.get("monto", ""),
                             "ref": datos.get("ref", ""),
                             "notas": datos.get("notas", ""),
-                            "confirmado_banco": "SI" if datos.get("confirmado_por") else "NO",
+                            "confirmado_banco": datos.get("confirmado_banco", "NO"),
                             "confirmado_por": datos.get("confirmado_por", ""),
                         },
                         prefix=f"transacciones-{global_index}",
                         puede_editar_notas_banco=es_supervisor_o_superior(request.user),
+                        puede_confirmar_banco=_es_admin_o_soporte(request.user),
                     )
                 )
                 global_index += 1
@@ -1849,10 +1828,12 @@ def cerrar_caja(request, caja_id, turno=None):
                             "monto": datos.get("monto", ""),
                             "ref": datos.get("ref", ""),
                             "notas": datos.get("notas", ""),
-                            "confirmado_banco": "SI" if datos.get("confirmado_por") else "NO",
+                            "confirmado_banco": datos.get("confirmado_banco", "NO"),
                             "confirmado_por": datos.get("confirmado_por", ""),
                         },
                         prefix=f"transacciones-{global_index}",
+                        puede_editar_notas_banco=es_supervisor_o_superior(request.user),
+                        puede_confirmar_banco=_es_admin_o_soporte(request.user),
                     )
                 )
                 global_index += 1
@@ -1912,6 +1893,7 @@ def cerrar_caja(request, caja_id, turno=None):
 
     rol = getattr(getattr(request.user, "perfilusuario", None), "rol", "") or ""
     puede_editar_notas_pago_movil = es_supervisor_o_superior(request.user)
+    puede_confirmar_banco = _es_admin_o_soporte(request.user)
     puede_eliminar_transacciones = request.user.is_superuser or rol.lower() in {
         "supervisor_cuadre_caja",
         "supervisor_caja",
@@ -1948,6 +1930,7 @@ def cerrar_caja(request, caja_id, turno=None):
             "supervisora_choices": SUPERVISORA_CONFIRMACION_CHOICES,
             "puede_eliminar_transacciones": puede_eliminar_transacciones,
             "puede_editar_notas_pago_movil": puede_editar_notas_pago_movil,
+            "puede_confirmar_banco": puede_confirmar_banco,
             "novedades_iniciales": novedades_iniciales,
             "metodos_etiquetas": {
                 valor: etiqueta for valor, etiqueta in MetodoPagoChoices.choices
@@ -2091,6 +2074,13 @@ def _datos_cierre(cierre):
 @require_POST
 def cierre_cuadre_actualizar(request, cierre_id):
     """Actualiza el cuadre Sí/No. Solo lo pueden modificar admin y soporte."""
+    if not _es_admin_o_soporte(request.user):
+        messages.error(
+            request,
+            "Solo admin o soporte pueden modificar el cuadre de caja.",
+        )
+        return redirect("cuadre_caja:cierre_detalle", cierre_id=cierre_id)
+
     cuadre = (request.POST.get("cuadre") or "").upper()
     if cuadre not in {"SI", "NO"}:
         messages.error(request, "Selecciona una opción válida para el cuadre.")

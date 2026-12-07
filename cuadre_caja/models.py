@@ -92,6 +92,18 @@ MONEDA_POR_METODO = {
     MetodoPagoChoices.INSUMOS.value: MONEDA_BS,
 }
 
+# Métodos de pago cuyo cobro se verifica contra el banco. El estado
+# "Confirmado" (Sí/No) solo lo cambia admin/soporte; una cajera nunca debe
+# poder modificarlo mientras el cuadre esté abierto.
+METODOS_CONFIRMACION_BANCO = frozenset(
+    {
+        MetodoPagoChoices.PAGO_MOVIL.value,
+        MetodoPagoChoices.TRANSFERENCIA.value,
+        MetodoPagoChoices.CASHEA.value,
+        MetodoPagoChoices.ZELLE.value,
+    }
+)
+
 
 class CierreCaja(models.Model):
     """Cierre diario de una caja, por turno y cajera."""

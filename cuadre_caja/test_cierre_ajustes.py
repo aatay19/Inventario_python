@@ -15,6 +15,8 @@ concurrencia requieren una base de datos con bloqueo real de filas
 omiten en motores que no lo soportan (por ejemplo SQLite).
 """
 
+import json
+import re
 import threading
 import time
 from decimal import Decimal
@@ -1446,6 +1448,7 @@ class NotasSelectPagoMovilTransferenciaTests(TestCase):
     def setUp(self):
         self.cajera = _crear_usuario("nota_cajera", rol="cuadre_caja")
         self.supervisor = _crear_usuario("nota_super", rol="supervisor_cuadre_caja")
+        self.admin = _crear_usuario("nota_admin", rol="admin")
         self.departamento = Departamento.objects.create(
             nombre="Depto Notas", slug="depto-notas"
         )
@@ -1462,15 +1465,22 @@ class NotasSelectPagoMovilTransferenciaTests(TestCase):
         self.assertEqual(resp_get_cajera.status_code, 200)
         self.assertContains(resp_get_cajera, '<option value="NO" selected>No</option>')
         self.assertContains(resp_get_cajera, '<option value="" selected>No confirmado</option>')
-        self.assertContains(resp_get_cajera, '<option value="Supervisora 1">Supervisora 1</option>')
+        self.assertContains(resp_get_cajera, '<option value="Barbara">Barbara</option>')
+        self.assertContains(resp_get_cajera, '<option value="Darling">Darling</option>')
         self.assertContains(resp_get_cajera, 'disabled')
 
-        # Supervisora sí puede confirmar (Sí/No) y elegir supervisora en Pago Móvil,
-        # Transferencia, Cashea y Zelle; una fila vacía con NO / "" se ignora.
+        # Supervisora puede editar el nombre "confirmado por" pero no el estado
+        # "Confirmado" del banco: ese queda en su valor por defecto (No) para
+        # filas nuevas, sin derivarse automáticamente del nombre.
         self.client.force_login(self.supervisor)
         resp_get_sup = self.client.get(url)
         self.assertEqual(resp_get_sup.status_code, 200)
         self.assertContains(resp_get_sup, 'plantilla-confirmacion-banco')
+        html_sup = resp_get_sup.content.decode()
+        tag_conf_sup = re.search(
+            r'<select[^>]*name="transacciones-\d+-confirmado_banco"[^>]*>', html_sup
+        ).group(0)
+        self.assertIn("disabled", tag_conf_sup)
 
         datos = _post_cierre(
             transacciones=[
@@ -1480,7 +1490,7 @@ class NotasSelectPagoMovilTransferenciaTests(TestCase):
                     "monto": "100.00",
                     "ref": "1234",
                     "notas": "ok pm",
-                    "confirmado_por": "Supervisora 2",
+                    "confirmado_por": "Maria",
                 },
                 {
                     "metodo_pago": "TRANSFERENCIA",
@@ -1496,7 +1506,7 @@ class NotasSelectPagoMovilTransferenciaTests(TestCase):
                     "monto": "25.00",
                     "ref": "9999",
                     "notas": "",
-                    "confirmado_por": "Supervisora 1",
+                    "confirmado_por": "Barbara",
                 },
                 {
                     "metodo_pago": "ZELLE",
@@ -1504,7 +1514,7 @@ class NotasSelectPagoMovilTransferenciaTests(TestCase):
                     "monto": "40.00",
                     "ref": "8888",
                     "notas": "",
-                    "confirmado_por": "Supervisora 3",
+                    "confirmado_por": "Olimar",
                 },
                 {
                     "metodo_pago": "PAGO_MOVIL",
@@ -1523,17 +1533,352 @@ class NotasSelectPagoMovilTransferenciaTests(TestCase):
         self.assertEqual(cierre.transacciones.count(), 4)
         pm = cierre.transacciones.get(metodo_pago="PAGO_MOVIL")
         self.assertEqual(pm.notas, "ok pm")
-        self.assertEqual(pm.confirmado_banco, "SI")
-        self.assertEqual(pm.confirmado_por, "Supervisora 2")
+        self.assertEqual(pm.confirmado_banco, "NO")
+        self.assertEqual(pm.confirmado_por, "Maria")
 
         tr = cierre.transacciones.get(metodo_pago="TRANSFERENCIA")
         self.assertEqual(tr.confirmado_banco, "NO")
         self.assertEqual(tr.confirmado_por, "")
 
         ca = cierre.transacciones.get(metodo_pago="CASHEA")
-        self.assertEqual(ca.confirmado_banco, "SI")
-        self.assertEqual(ca.confirmado_por, "Supervisora 1")
+        self.assertEqual(ca.confirmado_banco, "NO")
+        self.assertEqual(ca.confirmado_por, "Barbara")
 
         ze = cierre.transacciones.get(metodo_pago="ZELLE")
-        self.assertEqual(ze.confirmado_banco, "SI")
-        self.assertEqual(ze.confirmado_por, "Supervisora 3")
+        self.assertEqual(ze.confirmado_banco, "NO")
+        self.assertEqual(ze.confirmado_por, "Olimar")
+
+    def test_solo_admin_puede_cambiar_el_confirmado_del_banco(self):
+        url = reverse("cuadre_caja:cerrar_caja", args=[self.caja.id])
+
+        # Admin ve el select habilitado.
+        self.client.force_login(self.admin)
+        resp_admin = self.client.get(url)
+        self.assertEqual(resp_admin.status_code, 200)
+        tag_conf_admin = re.search(
+            r'<select[^>]*name="transacciones-\d+-confirmado_banco"[^>]*>',
+            resp_admin.content.decode(),
+        ).group(0)
+        self.assertNotIn("disabled", tag_conf_admin)
+
+        datos = _post_cierre(
+            transacciones=[
+                {
+                    "metodo_pago": "PAGO_MOVIL",
+                    "banco": "Banesco",
+                    "monto": "100.00",
+                    "ref": "1234",
+                    "notas": "",
+                    "confirmado_banco": "SI",
+                    "confirmado_por": "",
+                },
+                {
+                    "metodo_pago": "TRANSFERENCIA",
+                    "banco": "Mercantil",
+                    "monto": "50.00",
+                    "ref": "5678",
+                    "notas": "",
+                    "confirmado_banco": "NO",
+                    "confirmado_por": "Maria",
+                },
+            ]
+        )
+        resp_post = self.client.post(url, datos)
+        self.assertEqual(resp_post.status_code, 302)
+
+        cierre = CierreCaja.objects.get(caja=self.caja, turno="AM")
+        pm = cierre.transacciones.get(metodo_pago="PAGO_MOVIL")
+        self.assertEqual(pm.confirmado_banco, "SI")
+        self.assertEqual(pm.confirmado_por, "")
+
+        tr = cierre.transacciones.get(metodo_pago="TRANSFERENCIA")
+        self.assertEqual(tr.confirmado_banco, "NO")
+        self.assertEqual(tr.confirmado_por, "Maria")
+
+
+class CajeraNoModificaConfirmacionesTests(TestCase):
+    """Con el cuadre abierto la cajera no puede tocar las confirmaciones."""
+
+    def setUp(self):
+        self.cajera = _crear_usuario("cajera_confirmaciones", rol="cuadre_caja")
+        self.departamento = Departamento.objects.create(
+            nombre="Depto confirmaciones", slug="depto-confirmaciones"
+        )
+        self.caja = Caja.objects.create(
+            departamento=self.departamento, nombre="Caja confirmaciones", numero=31
+        )
+        self.hoy = timezone.localdate()
+        self.sesion = abrir_o_obtener_sesion(
+            caja=self.caja, fecha=self.hoy, turno="AM", usuario=self.cajera
+        )
+        self.tx_confirmada = CierreTransaccion.objects.create(
+            cierre=self.sesion,
+            metodo_pago="PAGO_MOVIL",
+            banco="Banesco",
+            monto=Decimal("100.00"),
+            ref="1234",
+            confirmado_banco="SI",
+            confirmado_por="Maria",
+        )
+        # Confirmación marcada desde la revisión de banco: SI pero sin nombre.
+        self.tx_modal = CierreTransaccion.objects.create(
+            cierre=self.sesion,
+            metodo_pago="TRANSFERENCIA",
+            banco="Mercantil",
+            monto=Decimal("50.00"),
+            ref="5678",
+            confirmado_banco="SI",
+            confirmado_por="",
+        )
+        self.egreso = EgresoCierre.objects.create(
+            cierre=self.sesion,
+            tipo="EGRESO",
+            banco="Banesco",
+            moneda="BS",
+            monto=Decimal("40.00"),
+            referencia="999",
+            confirmado_banco="SI",
+        )
+        self.client.force_login(self.cajera)
+
+    def _tx(self, ref):
+        return CierreTransaccion.objects.get(cierre=self.sesion, ref=ref)
+
+    def test_autosave_conserva_confirmaciones_y_no_permite_crear_nuevas(self):
+        payload = {
+            "nombre_cajera": "Cajera de prueba",
+            "transacciones": [
+                {
+                    "metodo_pago": "PAGO_MOVIL",
+                    "banco": "Banesco",
+                    "monto": "100.00",
+                    "ref": "1234",
+                    "notas": "",
+                    "confirmado_banco": "NO",
+                    "confirmado_por": "",
+                },
+                {
+                    "metodo_pago": "TRANSFERENCIA",
+                    "banco": "Mercantil",
+                    "monto": "50.00",
+                    "ref": "5678",
+                    "notas": "",
+                    "confirmado_banco": "NO",
+                    "confirmado_por": "",
+                },
+                # Intento de confirmar un método que no usa banco.
+                {
+                    "metodo_pago": "EFECTIVO_BS",
+                    "banco": "",
+                    "monto": "25.00",
+                    "ref": "",
+                    "notas": "",
+                    "confirmado_banco": "SI",
+                    "confirmado_por": "Barbara",
+                },
+                # Intento de confirmar una fila nueva.
+                {
+                    "metodo_pago": "PAGO_MOVIL",
+                    "banco": "Venezuela",
+                    "monto": "10.00",
+                    "ref": "777",
+                    "notas": "",
+                    "confirmado_banco": "SI",
+                    "confirmado_por": "Barbara",
+                },
+            ],
+            "movimientos": [
+                {
+                    "tipo": "EGRESO",
+                    "moneda": "BS",
+                    "monto": "40.00",
+                    "banco": "Banesco",
+                    "referencia": "999",
+                }
+            ],
+            "novedades": [],
+        }
+
+        respuesta = self.client.post(
+            reverse("cuadre_caja:sesion_guardar", args=[self.caja.id, "AM"]),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+        self.assertEqual(respuesta.status_code, 200, respuesta.content)
+
+        self.sesion.refresh_from_db()
+        self.assertEqual(self.sesion.estado, EstadoSesionChoices.ABIERTA)
+
+        confirmada = self._tx("1234")
+        self.assertEqual(confirmada.confirmado_banco, "SI")
+        self.assertEqual(confirmada.confirmado_por, "Maria")
+
+        modal = self._tx("5678")
+        self.assertEqual(modal.confirmado_banco, "SI")
+        self.assertEqual(modal.confirmado_por, "")
+
+        efectivo = self._tx("")
+        self.assertEqual(efectivo.confirmado_banco, "")
+        self.assertEqual(efectivo.confirmado_por, "")
+
+        nueva = self._tx("777")
+        self.assertEqual(nueva.confirmado_banco, "NO")
+        self.assertEqual(nueva.confirmado_por, "")
+
+        egreso = EgresoCierre.objects.get(cierre=self.sesion, referencia="999")
+        self.assertEqual(egreso.confirmado_banco, "SI")
+
+    def test_cierre_conserva_confirmaciones_y_descarta_las_enviadas(self):
+        datos = _post_cierre(
+            transacciones=[
+                {
+                    "metodo_pago": "PAGO_MOVIL",
+                    "banco": "Banesco",
+                    "monto": "100.00",
+                    "ref": "1234",
+                    "confirmado_banco": "SI",
+                    "confirmado_por": "Barbara",
+                },
+                {
+                    "metodo_pago": "TRANSFERENCIA",
+                    "banco": "Mercantil",
+                    "monto": "50.00",
+                    "ref": "5678",
+                    "confirmado_banco": "SI",
+                    "confirmado_por": "Barbara",
+                },
+                {
+                    "metodo_pago": "PAGO_MOVIL",
+                    "banco": "Venezuela",
+                    "monto": "10.00",
+                    "ref": "777",
+                    "confirmado_banco": "SI",
+                    "confirmado_por": "Barbara",
+                },
+            ],
+            egresos=[
+                {
+                    "tipo": "EGRESO",
+                    "banco": "Banesco",
+                    "moneda": "BS",
+                    "monto": "40.00",
+                    "referencia": "999",
+                }
+            ],
+        )
+
+        respuesta = self.client.post(
+            reverse("cuadre_caja:cerrar_caja_turno", args=[self.caja.id, "AM"]),
+            datos,
+        )
+        self.assertEqual(respuesta.status_code, 302, respuesta.content)
+
+        self.sesion.refresh_from_db()
+        self.assertEqual(self.sesion.estado, EstadoSesionChoices.CERRADA)
+
+        confirmada = self._tx("1234")
+        self.assertEqual(confirmada.confirmado_banco, "SI")
+        self.assertEqual(confirmada.confirmado_por, "Maria")
+
+        modal = self._tx("5678")
+        self.assertEqual(modal.confirmado_banco, "SI")
+        self.assertEqual(modal.confirmado_por, "")
+
+        nueva = self._tx("777")
+        self.assertEqual(nueva.confirmado_banco, "NO")
+        self.assertEqual(nueva.confirmado_por, "")
+
+        egreso = EgresoCierre.objects.get(cierre=self.sesion, referencia="999")
+        self.assertEqual(egreso.confirmado_banco, "SI")
+
+    def test_cajera_no_puede_cambiar_el_cuadre(self):
+        self.sesion.cuadre_si_no = "SI"
+        self.sesion.save(update_fields=["cuadre_si_no"])
+
+        respuesta = self.client.post(
+            reverse("cuadre_caja:cierre_cuadre_actualizar", args=[self.sesion.id]),
+            {"cuadre": "NO"},
+        )
+        self.assertEqual(respuesta.status_code, 302)
+
+        self.sesion.refresh_from_db()
+        self.assertEqual(self.sesion.cuadre_si_no, "SI")
+
+
+class ConfirmadoBancoAutosaveTests(TestCase):
+    """El autoguardado solo cambia "Confirmado" si el usuario es admin/soporte."""
+
+    def setUp(self):
+        self.departamento = Departamento.objects.create(
+            nombre="Depto confirmado autosave", slug="depto-confirmado-autosave"
+        )
+        self.caja = Caja.objects.create(
+            departamento=self.departamento,
+            nombre="Caja confirmado autosave",
+            numero=32,
+        )
+        self.hoy = timezone.localdate()
+
+    def _payload(self, confirmado_banco):
+        return {
+            "nombre_cajera": "Cajera de prueba",
+            "transacciones": [
+                {
+                    "metodo_pago": "PAGO_MOVIL",
+                    "banco": "Banesco",
+                    "monto": "100.00",
+                    "ref": "1234",
+                    "notas": "",
+                    "confirmado_banco": confirmado_banco,
+                    "confirmado_por": "Maria",
+                }
+            ],
+            "movimientos": [],
+            "novedades": [],
+        }
+
+    def _post(self, usuario, confirmado_banco):
+        abrir_o_obtener_sesion(
+            caja=self.caja, fecha=self.hoy, turno="AM", usuario=usuario
+        )
+        self.client.force_login(usuario)
+        return self.client.post(
+            reverse("cuadre_caja:sesion_guardar", args=[self.caja.id, "AM"]),
+            data=json.dumps(self._payload(confirmado_banco)),
+            content_type="application/json",
+        )
+
+    def test_admin_puede_cambiar_el_confirmado_desde_autosave(self):
+        admin = _crear_usuario("autosave_admin", rol="admin")
+        respuesta = self._post(admin, "SI")
+        self.assertEqual(respuesta.status_code, 200, respuesta.content)
+
+        transaccion = CierreTransaccion.objects.get(
+            cierre__caja=self.caja, ref="1234"
+        )
+        self.assertEqual(transaccion.confirmado_banco, "SI")
+        self.assertEqual(transaccion.confirmado_por, "Maria")
+
+    def test_supervisor_conserva_el_confirmado_pero_edita_el_nombre(self):
+        supervisor = _crear_usuario("autosave_super", rol="supervisor_cuadre_caja")
+        sesion = abrir_o_obtener_sesion(
+            caja=self.caja, fecha=self.hoy, turno="AM", usuario=supervisor
+        )
+        CierreTransaccion.objects.create(
+            cierre=sesion,
+            metodo_pago="PAGO_MOVIL",
+            banco="Banesco",
+            monto=Decimal("100.00"),
+            ref="1234",
+            confirmado_banco="SI",
+            confirmado_por="Barbara",
+        )
+
+        respuesta = self._post(supervisor, "NO")
+        self.assertEqual(respuesta.status_code, 200, respuesta.content)
+
+        transaccion = CierreTransaccion.objects.get(
+            cierre__caja=self.caja, ref="1234"
+        )
+        self.assertEqual(transaccion.confirmado_banco, "SI")
+        self.assertEqual(transaccion.confirmado_por, "Maria")
