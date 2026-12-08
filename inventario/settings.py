@@ -51,6 +51,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "libreria.middleware.RestriccionParqueMiddleware",
+    "cuadre_caja.middleware.SucursalActivaMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 

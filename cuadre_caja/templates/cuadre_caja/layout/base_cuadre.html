@@ -182,6 +182,20 @@
                 </a>
                 {% endif %}
 
+                {% if cuadre_ver_todas_sucursales %}
+                <a href="{% url 'cuadre_caja:seleccionar_sucursal' %}"
+                    class="badge bg-light text-dark text-decoration-none" title="Cambiar sede">
+                    <i class="bi bi-shop me-1"></i>
+                    {% if cuadre_sucursal_actual %}{{ cuadre_sucursal_actual.codigo }} · {{ cuadre_sucursal_actual.nombre }}{% else %}Todas las sucursales{% endif %}
+                    <i class="bi bi-arrow-repeat ms-1"></i>
+                </a>
+                {% else %}
+                <span class="badge bg-light text-dark" title="Sucursal asignada">
+                    <i class="bi bi-shop me-1"></i>
+                    {% if cuadre_sucursal_actual %}{{ cuadre_sucursal_actual.codigo }} · {{ cuadre_sucursal_actual.nombre }}{% else %}Sin sucursal asignada{% endif %}
+                </span>
+                {% endif %}
+
                 <div class="dropdown">
                     <button class="btn btn-sm btn-light dropdown-toggle" type="button"
                         data-bs-toggle="dropdown" aria-expanded="false">

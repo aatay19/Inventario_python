@@ -31,6 +31,7 @@ from .forms import (
     DepartamentoForm,
     EgresoCierreAjusteFormSet,
     EgresoGeneralForm,
+    EgresoFiltroForm,
     EgresoCierreForm,
     EgresoCierreFormSet,
     CierreTransaccionForm,
@@ -68,6 +69,7 @@ from .models import (
     EgresoCierre,
     CierreTransaccion,
     NovedadCierre,
+    Sucursal,
     TipoAjusteChoices,
     TipoSalidaChoices,
     TurnoChoices,
@@ -76,9 +78,16 @@ from .permissions import (
     cierre_detalle_required,
     cuadre_caja_required,
     es_supervisor_o_superior,
+    filtrar_por_sucursal,
     historial_required,
+    puede_operar_caja,
     supervisor_required,
+    sucursal_activa,
+    sucursal_de_usuario,
+    sucursales_visibles,
+    ver_todas_sucursales,
 )
+from .middleware import SESION_SUCURSAL
 
 # Tipos disponibles en la sección «Movimiento de caja» del cuadre.
 # Crédito e insumos se registran como transacciones en Bs.
@@ -358,57 +367,152 @@ def _resumen_cierres(cierres):
 def index(request):
     """Panel principal: muestra los departamentos disponibles."""
     hoy = timezone.localdate()
-    departamentos = Departamento.objects.filter(activo=True).prefetch_related(
-        Prefetch("cajas", queryset=Caja.objects.filter(activo=True))
+    sucursales = sucursales_visibles(request.user)
+    departamentos = (
+        Departamento.objects.filter(activo=True, sucursal__in=sucursales)
+        .select_related("sucursal")
+        .prefetch_related(
+            Prefetch(
+                "cajas",
+                queryset=Caja.objects.filter(activo=True, sucursal__in=sucursales),
+            )
+        )
+        .order_by("sucursal__orden", "orden", "nombre")
     )
     conteo_cierres = Counter(
         CierreCaja.objects.filter(
-            fecha=hoy, estado=EstadoSesionChoices.CERRADA
+            fecha=hoy,
+            estado=EstadoSesionChoices.CERRADA,
+            caja__sucursal__in=sucursales,
         ).values_list("caja__departamento_id", flat=True)
     )
 
     datos = []
+    grupos_por_sucursal = {}
     total_cajas = 0
     total_cierres_hoy = 0
 
     for departamento in departamentos:
         cajas = list(departamento.cajas.all())
         cierres_hoy = conteo_cierres.get(departamento.id, 0)
-        datos.append(
-            {
-                "departamento": departamento,
-                "total_cajas": len(cajas),
-                "cierres_hoy": cierres_hoy,
+        bloque = {
+            "departamento": departamento,
+            "total_cajas": len(cajas),
+            "cierres_hoy": cierres_hoy,
+        }
+        datos.append(bloque)
+
+        suc = departamento.sucursal
+        suc_id = suc.id if suc else 0
+        if suc_id not in grupos_por_sucursal:
+            grupos_por_sucursal[suc_id] = {
+                "sucursal": suc,
+                "departamentos": [],
+                "total_cajas": 0,
+                "cierres_hoy": 0,
             }
-        )
+        grupos_por_sucursal[suc_id]["departamentos"].append(bloque)
+        grupos_por_sucursal[suc_id]["total_cajas"] += len(cajas)
+        grupos_por_sucursal[suc_id]["cierres_hoy"] += cierres_hoy
+
         total_cajas += len(cajas)
         total_cierres_hoy += cierres_hoy
+
+    mostrar_por_sucursal = ver_todas_sucursales(request.user) and not sucursal_activa(request.user)
+    sin_sucursal = not ver_todas_sucursales(request.user) and not sucursal_de_usuario(
+        request.user
+    )
 
     return render(
         request,
         "cuadre_caja/index.html",
         {
             "departamentos": datos,
+            "grupos_sucursales": list(grupos_por_sucursal.values()),
+            "mostrar_por_sucursal": mostrar_por_sucursal,
             "total_cajas": total_cajas,
             "cierres_hoy": total_cierres_hoy,
             "hoy": hoy,
+            "sin_sucursal": sin_sucursal,
+        },
+    )
+
+
+@cuadre_caja_required
+def seleccionar_sucursal(request):
+    """Selector de sede (estilo hub) antes de entrar al menú del cuadre."""
+    if not ver_todas_sucursales(request.user):
+        # Los usuarios normales ya están atados a una sucursal.
+        return redirect("cuadre_caja:index")
+
+    sucursales = list(
+        Sucursal.objects.filter(activo=True).annotate(total_cajas=Count("cajas"))
+    )
+
+    if request.method == "POST":
+        accion = (request.POST.get("accion") or "seleccionar").strip()
+        if accion == "todas":
+            request.session.pop(SESION_SUCURSAL, None)
+            return redirect("cuadre_caja:index")
+
+        seleccionada = next(
+            (
+                sucursal
+                for sucursal in sucursales
+                if str(sucursal.id) == (request.POST.get("sucursal") or "")
+            ),
+            None,
+        )
+        if seleccionada is None:
+            messages.error(request, "Selecciona una sede válida.")
+        else:
+            request.session[SESION_SUCURSAL] = seleccionada.id
+            return redirect("cuadre_caja:index")
+
+    return render(
+        request,
+        "cuadre_caja/seleccionar_sucursal.html",
+        {
+            "sucursales": sucursales,
+            "sucursal_actual": sucursal_activa(request.user),
         },
     )
 
 
 @supervisor_required
 def departamento_crear(request):
-    """Registra un nuevo departamento."""
+    """Registra un nuevo departamento en una sucursal."""
+    todas = ver_todas_sucursales(request.user)
+    sucursal_usuario = sucursal_de_usuario(request.user)
+    if not todas and not sucursal_usuario:
+        messages.error(
+            request,
+            "No tienes una sucursal asignada. Contacta al administrador.",
+        )
+        return redirect("cuadre_caja:index")
+
+    sucursales = sucursales_visibles(request.user)
+    sucursal_fija = None if todas else sucursal_usuario
     if request.method == "POST":
-        form = DepartamentoForm(request.POST)
+        form = DepartamentoForm(
+            request.POST,
+            sucursales=sucursales,
+            sucursal_fija=sucursal_fija,
+        )
         if form.is_valid():
             departamento = form.save()
             messages.success(
-                request, f"Departamento “{departamento.nombre}” registrado."
+                request,
+                f"Departamento “{departamento.nombre}” registrado en "
+                f"{departamento.sucursal.nombre}.",
             )
             return redirect("cuadre_caja:index")
     else:
-        form = DepartamentoForm()
+        form = DepartamentoForm(
+            sucursales=sucursales,
+            sucursal_fija=sucursal_fija,
+            initial={"sucursal": sucursal_usuario} if sucursal_usuario else None,
+        )
 
     return render(
         request,
@@ -418,22 +522,33 @@ def departamento_crear(request):
 
 
 @supervisor_required
-def caja_crear(request, slug):
-    """Registra una nueva caja dentro de un departamento."""
-    departamento = get_object_or_404(Departamento, slug=slug, activo=True)
+def caja_crear(request, sucursal_id, slug):
+    """Registra una nueva caja dentro de un departamento de una sucursal."""
+    departamento = get_object_or_404(
+        Departamento,
+        sucursal_id=sucursal_id,
+        slug=slug,
+        activo=True,
+        sucursal__in=sucursales_visibles(request.user),
+    )
+    sucursal = departamento.sucursal
 
     if request.method == "POST":
         form = CajaForm(request.POST, departamento=departamento)
         if form.is_valid():
             caja = form.save(commit=False)
             caja.departamento = departamento
+            caja.sucursal = sucursal
             caja.save()
             messages.success(
                 request,
-                f"Caja “{caja.nombre}” registrada en {departamento.nombre}.",
+                f"Caja “{caja.nombre}” registrada en {departamento.nombre} "
+                f"({sucursal.nombre}).",
             )
             return redirect(
-                "cuadre_caja:departamento_detalle", slug=departamento.slug
+                "cuadre_caja:departamento_detalle",
+                sucursal_id=sucursal.id,
+                slug=departamento.slug,
             )
     else:
         form = CajaForm(departamento=departamento)
@@ -1158,11 +1273,21 @@ def _novedades_desde_post(post):
 
 @cuadre_caja_required
 @never_cache
-def departamento_detalle(request, slug):
-    """Muestra las cajas de un departamento y sus sesiones del d?a."""
-    departamento = get_object_or_404(Departamento, slug=slug, activo=True)
+def departamento_detalle(request, sucursal_id, slug):
+    """Muestra las cajas de un departamento y sus sesiones del día."""
+    departamento = get_object_or_404(
+        Departamento.objects.select_related("sucursal"),
+        sucursal_id=sucursal_id,
+        slug=slug,
+        activo=True,
+        sucursal__in=sucursales_visibles(request.user),
+    )
     hoy = timezone.localdate()
-    cajas = list(departamento.cajas.filter(activo=True).order_by("numero"))
+    cajas = list(
+        departamento.cajas.filter(activo=True)
+        .select_related("sucursal")
+        .order_by("numero")
+    )
 
     sesiones_por_caja = {}
     for cierre in (
@@ -1239,11 +1364,19 @@ def departamento_detalle(request, slug):
 
 @cuadre_caja_required
 @never_cache
-def departamento_estado(request, slug):
+def departamento_estado(request, sucursal_id, slug):
     """Estado en vivo de las cajas de un departamento (JSON para auto-refresh)."""
-    departamento = get_object_or_404(Departamento, slug=slug, activo=True)
+    departamento = get_object_or_404(
+        Departamento,
+        sucursal_id=sucursal_id,
+        slug=slug,
+        activo=True,
+        sucursal__in=sucursales_visibles(request.user),
+    )
     hoy = timezone.localdate()
-    cajas = list(departamento.cajas.filter(activo=True).order_by("numero"))
+    cajas = list(
+        departamento.cajas.filter(activo=True).order_by("numero")
+    )
     es_supervisor = es_supervisor_o_superior(request.user)
     ocultar_totales = _ocultar_totales_para(request.user)
 
@@ -1340,8 +1473,15 @@ def sesion_guardar(request, caja_id, turno):
         )
 
     caja = get_object_or_404(
-        Caja.objects.select_related("departamento"), pk=caja_id, activo=True
+        Caja.objects.select_related("departamento", "sucursal"),
+        pk=caja_id,
+        activo=True,
     )
+    if not puede_operar_caja(request.user, caja):
+        return JsonResponse(
+            {"ok": False, "error": "No tienes acceso a esta sucursal."},
+            status=403,
+        )
     turnos_validos = {valor for valor, _ in TurnoChoices.choices}
     if turno not in turnos_validos:
         return JsonResponse(
@@ -1451,6 +1591,11 @@ def sesion_guardar(request, caja_id, turno):
 def sesion_estado(request, caja_id, turno):
     """Estado de la sesión de caja para sincronizar formularios abiertos."""
     caja = get_object_or_404(Caja, pk=caja_id, activo=True)
+    if not puede_operar_caja(request.user, caja):
+        return JsonResponse(
+            {"ok": False, "error": "No tienes acceso a esta sucursal."},
+            status=403,
+        )
     turnos_validos = {valor for valor, _ in TurnoChoices.choices}
     if turno not in turnos_validos:
         return JsonResponse(
@@ -1500,52 +1645,129 @@ def sesion_estado(request, caja_id, turno):
     )
 
 
+@cuadre_caja_required
 def egresos(request):
     """Registra egresos, devoluciones o abonos independientes de los cuadres."""
+    sucursales = sucursales_visibles(request.user)
+    sucursal_usuario = sucursal_de_usuario(request.user)
+    sucursal_fija = None if ver_todas_sucursales(request.user) else sucursal_usuario
+
     if request.method == "POST":
-        form = EgresoGeneralForm(request.POST, request.FILES)
+        form = EgresoGeneralForm(
+            request.POST,
+            request.FILES,
+            sucursales=sucursales,
+            sucursal_fija=sucursal_fija,
+        )
         if form.is_valid():
             cd = form.cleaned_data
-            try:
-                egreso = registrar_egreso_general(
-                    usuario=request.user,
-                    tipo=cd.get("tipo") or TipoSalidaChoices.EGRESO,
-                    motivo=cd.get("motivo") or "",
-                    monto=cd.get("monto") or Decimal("0.00"),
-                    moneda=cd.get("moneda") or MONEDA_BS,
-                    cedula=cd.get("cedula") or "",
-                    telefono=cd.get("telefono") or "",
-                    banco=cd.get("banco") or "",
-                    referencia=cd.get("referencia") or "",
-                    tasa_dia=cd.get("tasa_dia"),
-                    imagen=cd.get("imagen"),
+            sucursal_elegida = cd.get("sucursal") or sucursal_fija
+            if not sucursal_elegida:
+                form.add_error(
+                    "sucursal", "Selecciona la sucursal del registro."
                 )
-                if egreso.es_abono:
-                    mensaje_extra = " Registro informativo: no se resta de ningún total."
-                else:
-                    mensaje_extra = ""
-                messages.success(
-                    request,
-                    f"{egreso.get_tipo_display()} registrado correctamente.{mensaje_extra}",
-                )
-                return redirect("cuadre_caja:egresos")
-            except CajaError as exc:
-                messages.error(request, exc.mensaje)
+            else:
+                try:
+                    egreso = registrar_egreso_general(
+                        usuario=request.user,
+                        tipo=cd.get("tipo") or TipoSalidaChoices.EGRESO,
+                        motivo=cd.get("motivo") or "",
+                        monto=cd.get("monto") or Decimal("0.00"),
+                        moneda=cd.get("moneda") or MONEDA_BS,
+                        cedula=cd.get("cedula") or "",
+                        telefono=cd.get("telefono") or "",
+                        banco=cd.get("banco") or "",
+                        referencia=cd.get("referencia") or "",
+                        tasa_dia=cd.get("tasa_dia"),
+                        imagen=cd.get("imagen"),
+                        sucursal=sucursal_elegida,
+                    )
+                    if egreso.es_abono:
+                        mensaje_extra = " Registro informativo: no se resta de ningún total."
+                    else:
+                        mensaje_extra = ""
+                    messages.success(
+                        request,
+                        f"{egreso.get_tipo_display()} registrado correctamente.{mensaje_extra}",
+                    )
+                    return redirect("cuadre_caja:egresos")
+                except CajaError as exc:
+                    messages.error(request, exc.mensaje)
         messages.error(request, "Revisa los datos del egreso, devolución o abono.")
     else:
-        form = EgresoGeneralForm()
+        form = EgresoGeneralForm(
+            sucursales=sucursales,
+            sucursal_fija=sucursal_fija,
+            initial={"sucursal": sucursal_usuario} if sucursal_usuario else None,
+        )
 
-    registros = EgresoGeneral.objects.select_related("usuario")
-    totales = registros.aggregate(
-        cantidad=Count("id"),
-        total_bs=Sum("monto", filter=Q(moneda=MONEDA_BS)),
-        total_usd=Sum("monto", filter=Q(moneda=MONEDA_USD)),
+    registros = filtrar_por_sucursal(
+        EgresoGeneral.objects.select_related("usuario", "sucursal"),
+        request.user,
+        campo="sucursal",
     )
-    totales["total_bs"] = totales["total_bs"] or Decimal("0.00")
-    totales["total_usd"] = totales["total_usd"] or Decimal("0.00")
-    totales["total_equivalente_usd"] = sum(
-        (registro.equivalente_usd or Decimal("0.00") for registro in registros),
-        Decimal("0.00"),
+
+    filtro = EgresoFiltroForm(request.GET or None, sucursales=sucursales)
+    if filtro.is_valid():
+        sucursal_filtro = filtro.cleaned_data.get("sucursal")
+        tipo_filtro = filtro.cleaned_data.get("tipo")
+        if sucursal_filtro:
+            registros = registros.filter(sucursal=sucursal_filtro)
+        if tipo_filtro:
+            registros = registros.filter(tipo=tipo_filtro)
+
+    registros = list(
+        registros.order_by(
+            "sucursal__orden",
+            "sucursal__id",
+            "-fecha_registro",
+            "-id",
+        )
+    )
+
+    totales = {
+        "cantidad": len(registros),
+        "total_bs": sum(
+            (registro.monto for registro in registros if registro.moneda == MONEDA_BS),
+            Decimal("0.00"),
+        ),
+        "total_usd": sum(
+            (registro.monto for registro in registros if registro.moneda == MONEDA_USD),
+            Decimal("0.00"),
+        ),
+        "total_equivalente_usd": sum(
+            (registro.equivalente_usd or Decimal("0.00") for registro in registros),
+            Decimal("0.00"),
+        ),
+    }
+
+    resumen_sucursales = {}
+    for registro in registros:
+        sucursal = registro.sucursal
+        clave = sucursal.id if sucursal else None
+        item = resumen_sucursales.setdefault(
+            clave,
+            {
+                "sucursal": sucursal,
+                "cantidad": 0,
+                "total_bs": Decimal("0.00"),
+                "total_usd": Decimal("0.00"),
+                "total_equivalente_usd": Decimal("0.00"),
+            },
+        )
+        item["cantidad"] += 1
+        if registro.moneda == MONEDA_BS:
+            item["total_bs"] += registro.monto
+        elif registro.moneda == MONEDA_USD:
+            item["total_usd"] += registro.monto
+        item["total_equivalente_usd"] += registro.equivalente_usd or Decimal("0.00")
+
+    resumen_sucursales = sorted(
+        resumen_sucursales.values(),
+        key=lambda item: (
+            item["sucursal"].orden if item["sucursal"] else 9999,
+            item["sucursal"].id if item["sucursal"] else 0,
+        ),
     )
 
     paginator = Paginator(registros, 20)
@@ -1556,8 +1778,10 @@ def egresos(request):
         "cuadre_caja/egresos.html",
         {
             "form": form,
+            "filtro_form": filtro,
             "egresos": pagina,
             "totales": totales,
+            "resumen_sucursales": resumen_sucursales,
             "total_registros": paginator.count,
             "puede_confirmar_banco": _es_admin_o_soporte(request.user),
         },
@@ -1574,7 +1798,14 @@ def egreso_confirmar_banco(request, egreso_id):
             status=403,
         )
 
-    egreso = get_object_or_404(EgresoGeneral, pk=egreso_id)
+    egreso = get_object_or_404(
+        filtrar_por_sucursal(
+            EgresoGeneral.objects.all(),
+            request.user,
+            campo="sucursal",
+        ),
+        pk=egreso_id,
+    )
     valor = (request.POST.get("confirmado") or "").strip().upper()
     if valor not in {"SI", "NO", ""}:
         return JsonResponse({"ok": False, "error": "Valor inválido."}, status=400)
@@ -1588,18 +1819,25 @@ def egreso_confirmar_banco(request, egreso_id):
 
 @cuadre_caja_required
 @never_cache
-@cuadre_caja_required
-@never_cache
 def cerrar_caja(request, caja_id, turno=None):
     """Abre, continúa y cierra la sesión diaria de una caja."""
     caja = get_object_or_404(
-        Caja.objects.select_related("departamento"), pk=caja_id, activo=True
+        Caja.objects.select_related("departamento", "sucursal"),
+        pk=caja_id,
+        activo=True,
     )
+    if not puede_operar_caja(request.user, caja):
+        messages.error(request, "No tienes acceso a esta sucursal.")
+        return redirect("cuadre_caja:index")
 
     turnos_validos = {valor for valor, _ in TurnoChoices.choices}
     if turno is not None and turno not in turnos_validos:
         messages.error(request, "El turno indicado no es v?lido.")
-        return redirect("cuadre_caja:departamento_detalle", caja.departamento.slug)
+        return redirect(
+            "cuadre_caja:departamento_detalle",
+            caja.departamento.sucursal_id,
+            caja.departamento.slug,
+        )
 
     hoy = timezone.localdate()
     sesion = None
@@ -1964,20 +2202,20 @@ def cerrar_caja(request, caja_id, turno=None):
     )
 
 
-def _obtener_cierre_completo(cierre_id):
+def _obtener_cierre_completo(cierre_id, user=None):
     """Carga un cierre con todas sus relaciones para detalle y ajuste."""
-    return get_object_or_404(
-        CierreCaja.objects.select_related(
-            "caja__departamento", "usuario"
-        ).prefetch_related(
-            "detalles",
-            "transacciones",
-            "egresos",
-            "imagenes",
-            "novedades__usuario",
-        ),
-        pk=cierre_id,
+    qs = CierreCaja.objects.select_related(
+        "caja__sucursal", "caja__departamento", "usuario"
+    ).prefetch_related(
+        "detalles",
+        "transacciones",
+        "egresos",
+        "imagenes",
+        "novedades__usuario",
     )
+    if user is not None:
+        qs = filtrar_por_sucursal(qs, user)
+    return get_object_or_404(qs, pk=cierre_id)
 
 
 def _agrupar_novedades(novedades):
@@ -2125,7 +2363,7 @@ def cierre_cuadre_actualizar(request, cierre_id):
 @cierre_detalle_required
 def cierre_detalle(request, cierre_id):
     """Comprobante de un cierre registrado."""
-    cierre = _obtener_cierre_completo(cierre_id)
+    cierre = _obtener_cierre_completo(cierre_id, request.user)
     contexto = _datos_cierre(cierre)
     contexto["puede_editar_cuadre"] = _es_admin_o_soporte(request.user)
     return render(request, "cuadre_caja/cierre_detalle.html", contexto)
@@ -2376,7 +2614,7 @@ def cierre_ajustar(request, cierre_id):
     se registran en AjusteSupervisora (append-only) para trazabilidad completa.
     Los cierres con cuadre_si_no == 'SI' solo admiten ajustes de admin/soporte.
     """
-    cierre = _obtener_cierre_completo(cierre_id)
+    cierre = _obtener_cierre_completo(cierre_id, request.user)
     puede_confirmar = _es_admin_o_soporte(request.user)
     form_kwargs = {"puede_confirmar": puede_confirmar}
     errores_ajuste = []
@@ -2450,7 +2688,7 @@ def cierre_ajustar(request, cierre_id):
                 "No se pudo guardar el ajuste. " + detalle,
             )
         # Se recarga para mostrar los datos vigentes junto a los errores.
-        cierre = _obtener_cierre_completo(cierre_id)
+        cierre = _obtener_cierre_completo(cierre_id, request.user)
         if egresos_formset is None:
             egresos_formset = EgresoCierreAjusteFormSet(
                 instance=cierre,
@@ -2500,20 +2738,27 @@ def cierre_ajustar(request, cierre_id):
 @historial_required
 def historial(request):
     """Listado de cierres con filtros por departamento, turno, cajera y fecha."""
-    form = CierreHistorialFiltroForm(request.GET or None)
-    cierres = CierreCaja.objects.select_related(
-        "caja__departamento", "usuario"
-    ).filter(estado=EstadoSesionChoices.CERRADA).prefetch_related("egresos").order_by(
-        "-fecha", "-fecha_registro"
-    )
+    sucursales = sucursales_visibles(request.user)
+    form = CierreHistorialFiltroForm(request.GET or None, sucursales=sucursales)
+    cierres = filtrar_por_sucursal(
+        CierreCaja.objects.select_related(
+            "caja__sucursal", "caja__departamento", "usuario"
+        )
+        .filter(estado=EstadoSesionChoices.CERRADA)
+        .prefetch_related("egresos"),
+        request.user,
+    ).order_by("-fecha", "-fecha_registro")
 
     if form.is_valid():
+        sucursal = form.cleaned_data.get("sucursal")
         departamento = form.cleaned_data.get("departamento")
         turno = form.cleaned_data.get("turno")
         cajera = form.cleaned_data.get("cajera")
         desde = form.cleaned_data.get("desde")
         hasta = form.cleaned_data.get("hasta")
 
+        if sucursal:
+            cierres = cierres.filter(caja__sucursal=sucursal)
         if departamento:
             cierres = cierres.filter(caja__departamento=departamento)
         if turno:
@@ -2540,6 +2785,8 @@ def historial(request):
     cierres_pagina = list(
         cierres.filter(fecha__in=fechas_pagina).order_by(
             "-fecha",
+            "caja__sucursal__orden",
+            "caja__sucursal__id",
             "caja__departamento__orden",
             "caja__departamento__nombre",
             "caja__numero",
@@ -2586,14 +2833,27 @@ def historial(request):
     dias = []
     for fecha in fechas_pagina:
         cierres_dia = cierres_por_fecha.get(fecha, [])
-        departamentos = {}
+        sucursales_dia = {}
         total_bs = Decimal("0.00")
         total_usd = Decimal("0.00")
         total_equivalente_bs = Decimal("0.00")
         total_equivalente_usd = Decimal("0.00")
 
         for cierre in cierres_dia:
-            grupo = departamentos.setdefault(
+            sucursal = cierre.caja.sucursal
+            grupo_sucursal = sucursales_dia.setdefault(
+                sucursal.id,
+                {
+                    "sucursal": sucursal,
+                    "departamentos": {},
+                    "cantidad": 0,
+                    "total_bs": Decimal("0.00"),
+                    "total_usd": Decimal("0.00"),
+                    "total_equivalente_bs": Decimal("0.00"),
+                    "total_equivalente_usd": Decimal("0.00"),
+                },
+            )
+            grupo = grupo_sucursal["departamentos"].setdefault(
                 cierre.caja.departamento_id,
                 {
                     "departamento": cierre.caja.departamento,
@@ -2612,17 +2872,33 @@ def historial(request):
             grupo["total_equivalente_bs"] += cierre.total_equivalente_bs
             grupo["total_equivalente_usd"] += cierre.total_equivalente_usd
 
+            grupo_sucursal["cantidad"] += 1
+            grupo_sucursal["total_bs"] += cierre.total_bs or Decimal("0.00")
+            grupo_sucursal["total_usd"] += cierre.total_usd or Decimal("0.00")
+            grupo_sucursal["total_equivalente_bs"] += cierre.total_equivalente_bs
+            grupo_sucursal["total_equivalente_usd"] += cierre.total_equivalente_usd
+
             total_bs += cierre.total_bs or Decimal("0.00")
             total_usd += cierre.total_usd or Decimal("0.00")
             total_equivalente_bs += cierre.total_equivalente_bs
             total_equivalente_usd += cierre.total_equivalente_usd
+
+        sucursales_del_dia = []
+        for grupo_sucursal in sucursales_dia.values():
+            grupo_sucursal["departamentos"] = list(
+                grupo_sucursal["departamentos"].values()
+            )
+            sucursales_del_dia.append(grupo_sucursal)
+        sucursales_del_dia.sort(
+            key=lambda grupo: (grupo["sucursal"].orden, grupo["sucursal"].id)
+        )
 
         dias.append(
             {
                 "fecha": fecha,
                 "cierres": cierres_dia,
                 "cantidad": len(cierres_dia),
-                "departamentos": list(departamentos.values()),
+                "sucursales": sucursales_del_dia,
                 "total_bs": total_bs,
                 "total_usd": total_usd,
                 "total_equivalente_bs": total_equivalente_bs,
@@ -2649,6 +2925,8 @@ def historial(request):
 
 def _filtrar_por_cierre(queryset, datos):
     """Aplica los filtros de CierreHistorialFiltroForm a modelos enlazados a CierreCaja."""
+    if datos.get("sucursal"):
+        queryset = queryset.filter(cierre__caja__sucursal=datos["sucursal"])
     if datos.get("departamento"):
         queryset = queryset.filter(cierre__caja__departamento=datos["departamento"])
     if datos.get("turno"):
@@ -2667,15 +2945,25 @@ def novedades(request):
     """Listado de novedades de todos los cierres, agrupadas por método,
     junto con el indicador y detalle de cajas ajustadas.
     """
-    form = CierreHistorialFiltroForm(request.GET or None)
-    queryset = (
-        NovedadCierre.objects.select_related("cierre__caja__departamento", "usuario")
-        .annotate(cierre_total_ajustes=Count("cierre__ajustes", distinct=True))
-        .order_by("-creado_en", "-id")
+    form = CierreHistorialFiltroForm(
+        request.GET or None, sucursales=sucursales_visibles(request.user)
     )
-    ajustes_qs = AjusteSupervisora.objects.select_related(
-        "cierre__caja__departamento", "usuario"
-    ).order_by("-creado_en", "-id")
+    queryset = filtrar_por_sucursal(
+        NovedadCierre.objects.select_related(
+            "cierre__caja__sucursal", "cierre__caja__departamento", "usuario"
+        )
+        .annotate(cierre_total_ajustes=Count("cierre__ajustes", distinct=True))
+        .order_by("-creado_en", "-id"),
+        request.user,
+        campo="cierre__caja__sucursal",
+    )
+    ajustes_qs = filtrar_por_sucursal(
+        AjusteSupervisora.objects.select_related(
+            "cierre__caja__sucursal", "cierre__caja__departamento", "usuario"
+        ).order_by("-creado_en", "-id"),
+        request.user,
+        campo="cierre__caja__sucursal",
+    )
 
     if form.is_valid():
         datos = form.cleaned_data
@@ -2710,7 +2998,10 @@ def cierre_eliminar(request, cierre_id):
     para preservar la trazabilidad.
     """
     cierre = get_object_or_404(
-        CierreCaja.objects.select_related("caja__departamento"),
+        filtrar_por_sucursal(
+            CierreCaja.objects.select_related("caja__departamento", "caja__sucursal"),
+            request.user,
+        ),
         pk=cierre_id,
     )
     descripcion = f"Cierre de {cierre.caja.nombre} ({cierre.get_turno_display()}) del {cierre.fecha.strftime('%d/%m/%Y')}"
@@ -2759,7 +3050,10 @@ def cierre_eliminar(request, cierre_id):
 def revision_pago_movil(request, cierre_id):
     """Devuelve pago móvil, transferencias y egresos de un cierre para revisión de banco."""
     cierre = get_object_or_404(
-        CierreCaja.objects.select_related("caja__departamento"),
+        filtrar_por_sucursal(
+            CierreCaja.objects.select_related("caja__departamento", "caja__sucursal"),
+            request.user,
+        ),
         pk=cierre_id,
     )
     transacciones = (
@@ -2842,7 +3136,11 @@ def pago_movil_confirmar(request, transaccion_id):
         )
 
     transaccion = get_object_or_404(
-        CierreTransaccion,
+        filtrar_por_sucursal(
+            CierreTransaccion.objects.all(),
+            request.user,
+            campo="cierre__caja__sucursal",
+        ),
         pk=transaccion_id,
         metodo_pago__in=[
             MetodoPagoChoices.PAGO_MOVIL,
@@ -2870,7 +3168,14 @@ def egreso_cierre_confirmar(request, egreso_id):
             status=403,
         )
 
-    egreso = get_object_or_404(EgresoCierre, pk=egreso_id)
+    egreso = get_object_or_404(
+        filtrar_por_sucursal(
+            EgresoCierre.objects.all(),
+            request.user,
+            campo="cierre__caja__sucursal",
+        ),
+        pk=egreso_id,
+    )
     valor = (request.POST.get("confirmado") or "").strip().upper()
     if valor not in {"SI", "NO"}:
         return JsonResponse({"ok": False, "error": "Valor inválido."}, status=400)
@@ -2884,13 +3189,17 @@ def egreso_cierre_confirmar(request, egreso_id):
 def reportes(request):
     """Reportes por turno, caja y departamento para día, semana, mes o año."""
     hoy = timezone.localdate()
+    sucursales = sucursales_visibles(request.user)
 
     # Al abrir el reporte sin filtros, mostrar el último día con cierres
     # registrados para que el reporte no aparezca vacío.
     fecha_inicial = hoy
     if not request.GET:
         ultima_fecha = (
-            CierreCaja.objects.filter(estado=EstadoSesionChoices.CERRADA)
+            filtrar_por_sucursal(
+                CierreCaja.objects.filter(estado=EstadoSesionChoices.CERRADA),
+                request.user,
+            )
             .order_by("-fecha")
             .values_list("fecha", flat=True)
             .first()
@@ -2900,12 +3209,14 @@ def reportes(request):
 
     form = ReporteFiltroForm(
         request.GET or None,
+        sucursales=sucursales,
         initial={"fecha": fecha_inicial, "periodo": ReporteFiltroForm.PERIODO_DIA},
     )
 
     periodo = ReporteFiltroForm.PERIODO_DIA
     fecha_referencia = fecha_inicial
     departamento = None
+    sucursal = None
     caja = None
     turno = None
 
@@ -2913,19 +3224,25 @@ def reportes(request):
         periodo = form.cleaned_data.get("periodo") or ReporteFiltroForm.PERIODO_DIA
         fecha_referencia = form.cleaned_data.get("fecha") or hoy
         departamento = form.cleaned_data.get("departamento")
+        sucursal = form.cleaned_data.get("sucursal")
         caja = form.cleaned_data.get("caja")
         turno = form.cleaned_data.get("turno")
 
     fecha_inicio, fecha_fin = _rango_periodo(periodo, fecha_referencia)
 
-    cierres = CierreCaja.objects.select_related(
-        "caja__departamento"
-    ).filter(
-        fecha__gte=fecha_inicio,
-        fecha__lte=fecha_fin,
-        estado=EstadoSesionChoices.CERRADA,
+    cierres = filtrar_por_sucursal(
+        CierreCaja.objects.select_related(
+            "caja__sucursal", "caja__departamento"
+        ).filter(
+            fecha__gte=fecha_inicio,
+            fecha__lte=fecha_fin,
+            estado=EstadoSesionChoices.CERRADA,
+        ),
+        request.user,
     )
 
+    if sucursal:
+        cierres = cierres.filter(caja__sucursal=sucursal)
     if departamento:
         cierres = cierres.filter(caja__departamento=departamento)
     if caja:
@@ -2935,6 +3252,7 @@ def reportes(request):
 
     cierres = list(
         cierres.prefetch_related("egresos").order_by(
+            "caja__sucursal__orden",
             "caja__departamento__orden",
             "caja__departamento__nombre",
             "caja__numero",
@@ -2955,7 +3273,9 @@ def reportes(request):
     departamento_filtrado = departamento
     if departamento_filtrado is None and caja is not None:
         departamento_filtrado = caja.departamento
-    consulta_departamentos = Departamento.objects.filter(activo=True)
+    consulta_departamentos = Departamento.objects.filter(
+        activo=True, sucursal__in=sucursales
+    ).select_related("sucursal")
     if departamento_filtrado:
         consulta_departamentos = consulta_departamentos.filter(
             pk=departamento_filtrado.pk
@@ -2963,7 +3283,9 @@ def reportes(request):
 
     secciones_departamento = []
     departamentos_vistos = set()
-    for depto in consulta_departamentos.order_by("orden", "nombre"):
+    for depto in consulta_departamentos.order_by(
+        "sucursal__orden", "sucursal__id", "orden", "nombre"
+    ):
         grupo = grupos_por_departamento.get(depto.id)
         if grupo is None:
             grupo = {
@@ -2982,6 +3304,44 @@ def reportes(request):
         if grupo["departamento"].id in departamentos_vistos:
             continue
         secciones_departamento.append(grupo)
+
+    secciones_departamento.sort(
+        key=lambda grupo: (
+            grupo["departamento"].sucursal.orden,
+            grupo["departamento"].sucursal_id,
+            grupo["departamento"].orden,
+            grupo["departamento"].nombre,
+        )
+    )
+
+    # Agrupa los departamentos bajo su sucursal para conservar un orden exacto
+    # (sede → departamento → caja → turno) en el reporte.
+    secciones_sucursal = {}
+    for grupo in secciones_departamento:
+        sucursal_grupo = grupo["departamento"].sucursal
+        seccion = secciones_sucursal.setdefault(
+            sucursal_grupo.id,
+            {
+                "sucursal": sucursal_grupo,
+                "departamentos": [],
+                "cantidad": 0,
+                "total_bs": cero,
+                "total_usd": cero,
+                "total_equivalente_bs": cero,
+                "total_equivalente_usd": cero,
+            },
+        )
+        seccion["departamentos"].append(grupo)
+        seccion["cantidad"] += grupo["cantidad"]
+        seccion["total_bs"] += grupo["total_bs"]
+        seccion["total_usd"] += grupo["total_usd"]
+        seccion["total_equivalente_bs"] += grupo["total_equivalente_bs"]
+        seccion["total_equivalente_usd"] += grupo["total_equivalente_usd"]
+
+    secciones_sucursal = sorted(
+        secciones_sucursal.values(),
+        key=lambda seccion: (seccion["sucursal"].orden, seccion["sucursal"].id),
+    )
 
     # Vueltos de caja registrados dentro de los cuadres filtrados.
     vueltos_cuadre = EgresoCierre.objects.filter(
@@ -3030,19 +3390,23 @@ def reportes(request):
             }
         )
 
-    adicionales_recientes = movimientos_adicionales.order_by(
-        "-cierre__fecha", "-id"
-    )[:10]
+    adicionales_recientes = movimientos_adicionales.select_related(
+        "cierre__caja__sucursal", "cierre__caja__departamento"
+    ).order_by("-cierre__fecha", "-id")[:10]
 
     # Egresos y devoluciones independientes (no pertenecen a ningún cuadre).
     inicio_dt = timezone.make_aware(datetime.combine(fecha_inicio, time.min))
     fin_dt = timezone.make_aware(
         datetime.combine(fecha_fin + timedelta(days=1), time.min)
     )
-    independientes = EgresoGeneral.objects.filter(
-        fecha_registro__gte=inicio_dt,
-        fecha_registro__lt=fin_dt,
-    ).select_related("usuario")
+    independientes = filtrar_por_sucursal(
+        EgresoGeneral.objects.filter(
+            fecha_registro__gte=inicio_dt,
+            fecha_registro__lt=fin_dt,
+        ).select_related("usuario", "sucursal"),
+        request.user,
+        campo="sucursal",
+    )
     totales_independientes = independientes.aggregate(
         cantidad=Count("id"),
         total_bs=Sum("monto", filter=Q(moneda=MONEDA_BS)),
@@ -3065,7 +3429,7 @@ def reportes(request):
     totales_abonos["total_bs"] = totales_abonos["total_bs"] or Decimal("0.00")
     totales_abonos["total_usd"] = totales_abonos["total_usd"] or Decimal("0.00")
 
-    egresos_independientes = independientes.order_by("-fecha_registro")[:10]
+    egresos_independientes = independientes.order_by("-fecha_registro", "-id")[:10]
 
     # Conteo por método de pago y por banco de los cierres filtrados.
     cierres_ids = [cierre.id for cierre in cierres]
@@ -3174,10 +3538,12 @@ def reportes(request):
             "fecha_inicio": fecha_inicio,
             "fecha_fin": fecha_fin,
             "departamento": departamento,
+            "sucursal": sucursal,
             "caja": caja,
             "turno": turno,
             "grupos": grupos,
             "secciones_departamento": secciones_departamento,
+            "secciones_sucursal": secciones_sucursal,
             "total_general": total_general,
             "resumen_turnos": resumen_turnos,
             "totales_vueltos": totales_vueltos,
@@ -3204,10 +3570,15 @@ def dinero_cajas(request):
     hoy = timezone.localdate()
 
     sesiones = list(
-        CierreCaja.objects.select_related("caja__departamento")
-        .filter(fecha=hoy)
-        .prefetch_related("egresos")
-        .order_by(
+        filtrar_por_sucursal(
+            CierreCaja.objects.select_related(
+                "caja__sucursal", "caja__departamento"
+            )
+            .filter(fecha=hoy)
+            .prefetch_related("egresos"),
+            request.user,
+        ).order_by(
+            "caja__sucursal__orden",
             "caja__departamento__orden",
             "caja__departamento__nombre",
             "caja__numero",
@@ -3219,6 +3590,8 @@ def dinero_cajas(request):
 
     filas = [
         {
+            "sucursal": cierre.caja.sucursal.nombre,
+            "sucursal_codigo": cierre.caja.sucursal.codigo,
             "departamento": cierre.caja.departamento.nombre,
             "caja": cierre.caja.nombre,
             "turno": cierre.turno,
@@ -3231,6 +3604,8 @@ def dinero_cajas(request):
     ]
     filas.extend(
         {
+            "sucursal": sesion.caja.sucursal.nombre,
+            "sucursal_codigo": sesion.caja.sucursal.codigo,
             "departamento": sesion.caja.departamento.nombre,
             "caja": sesion.caja.nombre,
             "turno": sesion.turno,
@@ -3291,10 +3666,13 @@ def reporte_dia(request, fecha_str):
         from django.shortcuts import redirect
         return redirect("cuadre_caja:historial")
 
-    cierres = CierreCaja.objects.select_related(
-        "caja__departamento", "usuario"
-    ).filter(
-        fecha=fecha, estado=EstadoSesionChoices.CERRADA
+    cierres = filtrar_por_sucursal(
+        CierreCaja.objects.select_related(
+            "caja__sucursal", "caja__departamento", "usuario"
+        ).filter(
+            fecha=fecha, estado=EstadoSesionChoices.CERRADA
+        ),
+        request.user,
     ).order_by("turno", "caja__numero")
 
     totales_turno = cierres.values("turno").annotate(
@@ -3336,12 +3714,15 @@ def reporte_semanal(request):
     lunes = hoy - timedelta(days=hoy.weekday())
     domingo = lunes + timedelta(days=6)
 
-    cierres = CierreCaja.objects.select_related(
-        "caja__departamento", "usuario"
-    ).filter(
-        fecha__gte=lunes,
-        fecha__lte=domingo,
-        estado=EstadoSesionChoices.CERRADA,
+    cierres = filtrar_por_sucursal(
+        CierreCaja.objects.select_related(
+            "caja__sucursal", "caja__departamento", "usuario"
+        ).filter(
+            fecha__gte=lunes,
+            fecha__lte=domingo,
+            estado=EstadoSesionChoices.CERRADA,
+        ),
+        request.user,
     ).order_by("fecha", "turno")
 
     totales_turno = cierres.values("turno", "fecha").annotate(
@@ -3382,12 +3763,15 @@ def reporte_mensual(request):
     ultimo_dia_num = monthrange(hoy.year, hoy.month)[1]
     ultimo_dia = hoy.replace(day=ultimo_dia_num)
 
-    cierres = CierreCaja.objects.select_related(
-        "caja__departamento", "usuario"
-    ).filter(
-        fecha__gte=primer_dia,
-        fecha__lte=ultimo_dia,
-        estado=EstadoSesionChoices.CERRADA,
+    cierres = filtrar_por_sucursal(
+        CierreCaja.objects.select_related(
+            "caja__sucursal", "caja__departamento", "usuario"
+        ).filter(
+            fecha__gte=primer_dia,
+            fecha__lte=ultimo_dia,
+            estado=EstadoSesionChoices.CERRADA,
+        ),
+        request.user,
     ).order_by("fecha", "turno")
 
     totales_turno = cierres.values("turno", "fecha").annotate(
@@ -3426,12 +3810,15 @@ def reporte_anual(request):
     primer_dia = hoy.replace(month=1, day=1)
     ultimo_dia = hoy.replace(month=12, day=31)
 
-    cierres = CierreCaja.objects.select_related(
-        "caja__departamento", "usuario"
-    ).filter(
-        fecha__gte=primer_dia,
-        fecha__lte=ultimo_dia,
-        estado=EstadoSesionChoices.CERRADA,
+    cierres = filtrar_por_sucursal(
+        CierreCaja.objects.select_related(
+            "caja__sucursal", "caja__departamento", "usuario"
+        ).filter(
+            fecha__gte=primer_dia,
+            fecha__lte=ultimo_dia,
+            estado=EstadoSesionChoices.CERRADA,
+        ),
+        request.user,
     ).order_by("fecha", "turno")
 
     totales_turno = cierres.values("turno", "fecha").annotate(

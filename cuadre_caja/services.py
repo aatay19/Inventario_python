@@ -690,6 +690,7 @@ def registrar_egreso_general(
     referencia: str = "",
     tasa_dia: Decimal | None = None,
     imagen=None,
+    sucursal=None,
 ) -> EgresoGeneral:
     """Registra un EgresoGeneral (egreso, devolución o abono) de forma atómica.
 
@@ -730,6 +731,7 @@ def registrar_egreso_general(
             referencia=(referencia or "").strip(),
             tasa_dia=tasa_dia,
             usuario=usuario,
+            sucursal=sucursal,
         )
         if imagen is not None:
             egreso.imagen = imagen

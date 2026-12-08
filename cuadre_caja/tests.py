@@ -27,6 +27,7 @@ from .models import (
     EstadoSesionChoices,
     MONEDA_BS,
     NovedadCierre,
+    Sucursal,
 )
 from .views import (
     MAX_DECIMAL_14,
@@ -39,6 +40,11 @@ from .views import (
     _novedades_desde_post,
     _guardar_sesion_desde_post,
 )
+
+
+def _sucursal_prueba():
+    """Sucursal por defecto para las cajas creadas en las pruebas."""
+    return Sucursal.objects.get_or_create(nombre="Sucursal de prueba")[0]
 
 
 def _post(pares):
@@ -555,9 +561,10 @@ class NovedadesGuardadoTests(TestCase):
             username="novedades_test", email="", password="clave123"
         )
         departamento = Departamento.objects.create(
+            sucursal=_sucursal_prueba(),
             nombre="Prueba novedades", slug="prueba-novedades"
         )
-        self.caja = Caja.objects.create(
+        self.caja = Caja.objects.create(sucursal=_sucursal_prueba(),
             departamento=departamento, nombre="Caja novedades", numero=99
         )
         self.client.force_login(self.usuario)
@@ -705,9 +712,10 @@ class MovimientosCajaTests(TestCase):
             username="abono_test", email="", password="clave123"
         )
         departamento = Departamento.objects.create(
+            sucursal=_sucursal_prueba(),
             nombre="Prueba abono", slug="prueba-abono"
         )
-        caja = Caja.objects.create(
+        caja = Caja.objects.create(sucursal=_sucursal_prueba(),
             departamento=departamento, nombre="Caja abono", numero=98
         )
         cierre = CierreCaja.objects.create(
@@ -737,9 +745,10 @@ class MovimientosCajaTests(TestCase):
             username="movimientos_vacios_test", email="", password="clave123"
         )
         departamento = Departamento.objects.create(
+            sucursal=_sucursal_prueba(),
             nombre="Prueba vacíos", slug="prueba-vacios"
         )
-        caja = Caja.objects.create(
+        caja = Caja.objects.create(sucursal=_sucursal_prueba(),
             departamento=departamento, nombre="Caja vacíos", numero=97
         )
         cierre = CierreCaja.objects.create(
@@ -769,9 +778,10 @@ class MovimientosCajaTests(TestCase):
             username="movimientos_borrador_test", email="", password="clave123"
         )
         departamento = Departamento.objects.create(
+            sucursal=_sucursal_prueba(),
             nombre="Prueba borrador movimientos", slug="prueba-borrador-movimientos"
         )
-        caja = Caja.objects.create(
+        caja = Caja.objects.create(sucursal=_sucursal_prueba(),
             departamento=departamento, nombre="Caja borrador", numero=96
         )
         self.client.force_login(usuario)
@@ -825,9 +835,10 @@ class CreditoInsumosComoTransaccionTests(TestCase):
             username="transacciones_bs_test", email="", password="clave123"
         )
         self.departamento = Departamento.objects.create(
+            sucursal=_sucursal_prueba(),
             nombre="Prueba transacciones Bs", slug="prueba-transacciones-bs"
         )
-        self.caja = Caja.objects.create(
+        self.caja = Caja.objects.create(sucursal=_sucursal_prueba(),
             departamento=self.departamento, nombre="Caja Bs", numero=95
         )
         self.client.force_login(self.usuario)
@@ -900,9 +911,10 @@ class CuadreSiNoTests(TestCase):
 
     def setUp(self):
         self.departamento = Departamento.objects.create(
+            sucursal=_sucursal_prueba(),
             nombre="Prueba cuadre", slug="prueba-cuadre"
         )
-        self.caja = Caja.objects.create(
+        self.caja = Caja.objects.create(sucursal=_sucursal_prueba(),
             departamento=self.departamento, nombre="Caja cuadre", numero=96
         )
         self.cierre = CierreCaja.objects.create(
@@ -923,6 +935,7 @@ class CuadreSiNoTests(TestCase):
         )
         perfil = usuario.perfilusuario
         perfil.rol = rol
+        perfil.sucursal = self.caja.sucursal
         perfil.save()
         if superuser:
             usuario.is_superuser = True
@@ -989,11 +1002,13 @@ class ConteoMetodosReporteTests(TestCase):
             username="reporte_conteo_test", password="clave123"
         )
         self.usuario.perfilusuario.rol = "supervisor_cuadre_caja"
+        self.usuario.perfilusuario.sucursal = _sucursal_prueba()
         self.usuario.perfilusuario.save()
         departamento = Departamento.objects.create(
+            sucursal=_sucursal_prueba(),
             nombre="Prueba reporte", slug="prueba-reporte"
         )
-        caja = Caja.objects.create(
+        caja = Caja.objects.create(sucursal=_sucursal_prueba(),
             departamento=departamento, nombre="Caja reporte", numero=94
         )
         self.client.force_login(self.usuario)
@@ -1033,11 +1048,13 @@ class TotalEnDolaresReporteTests(TestCase):
             username="reporte_total_usd_test", password="clave123"
         )
         self.usuario.perfilusuario.rol = "supervisor_cuadre_caja"
+        self.usuario.perfilusuario.sucursal = _sucursal_prueba()
         self.usuario.perfilusuario.save()
         self.departamento = Departamento.objects.create(
+            sucursal=_sucursal_prueba(),
             nombre="Prueba total USD", slug="prueba-total-usd"
         )
-        caja = Caja.objects.create(
+        caja = Caja.objects.create(sucursal=_sucursal_prueba(),
             departamento=self.departamento, nombre="Caja total USD", numero=95
         )
         CierreCaja.objects.create(
@@ -1079,11 +1096,13 @@ class TotalesPorRolTests(TestCase):
             username="cuadre_totales_test", password="clave123"
         )
         self.usuario.perfilusuario.rol = "cuadre_caja"
+        self.usuario.perfilusuario.sucursal = _sucursal_prueba()
         self.usuario.perfilusuario.save()
         departamento = Departamento.objects.create(
+            sucursal=_sucursal_prueba(),
             nombre="Prueba totales", slug="prueba-totales"
         )
-        self.caja = Caja.objects.create(
+        self.caja = Caja.objects.create(sucursal=_sucursal_prueba(),
             departamento=departamento, nombre="Caja totales", numero=97
         )
         self.client.force_login(self.usuario)
@@ -1101,6 +1120,7 @@ class TotalesPorRolTests(TestCase):
 
     def test_supervisor_tambien_ve_los_totales_del_formulario(self):
         self.usuario.perfilusuario.rol = "supervisor_cuadre_caja"
+        self.usuario.perfilusuario.sucursal = _sucursal_prueba()
         self.usuario.perfilusuario.save()
 
         respuesta = self.client.get(
@@ -1157,7 +1177,7 @@ class TotalesPorRolTests(TestCase):
         respuesta = self.client.get(
             reverse(
                 "cuadre_caja:departamento_detalle",
-                args=[self.caja.departamento.slug],
+                args=[self.caja.departamento.sucursal_id, self.caja.departamento.slug],
             )
         )
 
@@ -1174,7 +1194,7 @@ class TotalesPorRolTests(TestCase):
         respuesta = self.client.get(
             reverse(
                 "cuadre_caja:departamento_estado",
-                args=[self.caja.departamento.slug],
+                args=[self.caja.departamento.sucursal_id, self.caja.departamento.slug],
             )
         )
 
@@ -1189,12 +1209,13 @@ class TotalesPorRolTests(TestCase):
     def test_resumen_de_cajas_muestra_totales_al_supervisor(self):
         self._crear_cierre_con_montos()
         self.usuario.perfilusuario.rol = "supervisor_cuadre_caja"
+        self.usuario.perfilusuario.sucursal = _sucursal_prueba()
         self.usuario.perfilusuario.save()
 
         respuesta = self.client.get(
             reverse(
                 "cuadre_caja:departamento_detalle",
-                args=[self.caja.departamento.slug],
+                args=[self.caja.departamento.sucursal_id, self.caja.departamento.slug],
             )
         )
 
@@ -1213,22 +1234,25 @@ class ServicioCajaValidacionEstadoTests(TestCase):
         from .models import Departamento
 
         self.departamento = Departamento.objects.create(
+            sucursal=_sucursal_prueba(),
             nombre="Servicio Dept", slug="servicio-dept", orden=99
         )
-        self.caja = Caja.objects.create(
+        self.caja = Caja.objects.create(sucursal=_sucursal_prueba(),
             departamento=self.departamento, nombre="Caja 1", numero=1
         )
         self.supervisor = User.objects.create_user(
             username="sup_srv", password="x"
         )
         PerfilUsuario.objects.update_or_create(
-            user=self.supervisor, defaults={"rol": "supervisor_cuadre_caja"}
+            user=self.supervisor,
+            defaults={"rol": "supervisor_cuadre_caja", "sucursal": self.caja.sucursal},
         )
         self.admin = User.objects.create_user(
             username="adm_srv", password="x", is_superuser=True
         )
         PerfilUsuario.objects.update_or_create(
-            user=self.admin, defaults={"rol": "admin"}
+            user=self.admin,
+            defaults={"rol": "admin", "sucursal": self.caja.sucursal},
         )
 
     def test_registrar_movimiento_sesion_rechaza_si_turno_ya_cerrado(self):

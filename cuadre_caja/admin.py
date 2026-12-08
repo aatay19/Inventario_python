@@ -9,6 +9,7 @@ from .models import (
     EgresoGeneral,
     EgresoCierre,
     ImagenCierre,
+    Sucursal,
 )
 
 
@@ -17,9 +18,17 @@ class CajaInline(admin.TabularInline):
     extra = 0
 
 
+@admin.register(Sucursal)
+class SucursalAdmin(admin.ModelAdmin):
+    list_display = ("nombre", "direccion", "orden", "activo")
+    list_editable = ("orden", "activo")
+    search_fields = ("nombre", "direccion")
+
+
 @admin.register(Departamento)
 class DepartamentoAdmin(admin.ModelAdmin):
-    list_display = ("nombre", "slug", "orden", "activo")
+    list_display = ("sucursal", "nombre", "slug", "orden", "activo")
+    list_filter = ("sucursal", "activo")
     list_editable = ("orden", "activo")
     prepopulated_fields = {"slug": ("nombre",)}
     inlines = [CajaInline]
@@ -27,9 +36,9 @@ class DepartamentoAdmin(admin.ModelAdmin):
 
 @admin.register(Caja)
 class CajaAdmin(admin.ModelAdmin):
-    list_display = ("departamento", "numero", "nombre", "activo")
-    list_filter = ("departamento", "activo")
-    ordering = ("departamento__orden", "numero")
+    list_display = ("sucursal", "departamento", "numero", "nombre", "activo")
+    list_filter = ("sucursal", "departamento", "activo")
+    ordering = ("sucursal__orden", "departamento__orden", "numero")
 
 
 class DetalleCierreInline(admin.TabularInline):
@@ -74,7 +83,7 @@ class CierreCajaAdmin(admin.ModelAdmin):
         "usuario",
         "fecha_registro",
     )
-    list_filter = ("fecha", "turno", "caja__departamento", "cuadre_si_no")
+    list_filter = ("fecha", "turno", "caja__sucursal", "caja__departamento", "cuadre_si_no")
     search_fields = ("nombre_cajera",)
     date_hierarchy = "fecha"
     inlines = [DetalleCierreInline, EgresoCierreInline, ImagenCierreInline, AjusteSupervisoraInline]
@@ -91,9 +100,10 @@ class EgresoGeneralAdmin(admin.ModelAdmin):
         "banco",
         "moneda",
         "monto",
+        "sucursal",
         "usuario",
     )
-    list_filter = ("tipo", "moneda", "banco", "fecha_registro")
+    list_filter = ("tipo", "moneda", "banco", "sucursal", "fecha_registro")
     search_fields = ("motivo", "cedula", "telefono", "referencia")
     date_hierarchy = "fecha_registro"
     readonly_fields = ("fecha_registro", "usuario")

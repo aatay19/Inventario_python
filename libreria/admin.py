@@ -47,6 +47,6 @@ admin.site.register(User, UserAdmin)
 # Registrar PerfilUsuario para que aparezca en el menú principal del admin
 @admin.register(PerfilUsuario)
 class PerfilUsuarioAdmin(admin.ModelAdmin):
-    list_display = ('user', 'telefono', 'direccion')
+    list_display = ('user', 'rol', 'sucursal', 'telefono', 'direccion')
 
     

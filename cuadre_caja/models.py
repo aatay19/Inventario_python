@@ -5,26 +5,78 @@ from django.db import models
 from django.utils import timezone
 
 
-class Departamento(models.Model):
-    """Área de la empresa que opera una o varias cajas."""
+class Sucursal(models.Model):
+    """Local físico de la empresa (tienda/sucursal)."""
 
-    nombre = models.CharField(max_length=60, unique=True, verbose_name="Nombre")
-    slug = models.SlugField(max_length=60, unique=True, verbose_name="Identificador")
+    nombre = models.CharField(max_length=80, unique=True, verbose_name="Nombre")
+    direccion = models.CharField(
+        max_length=200, blank=True, default="", verbose_name="Dirección"
+    )
     orden = models.PositiveIntegerField(default=0, verbose_name="Orden")
-    activo = models.BooleanField(default=True, verbose_name="Activo")
+    activo = models.BooleanField(default=True, verbose_name="Activa")
 
     class Meta:
         ordering = ["orden", "nombre"]
-        verbose_name = "Departamento"
-        verbose_name_plural = "Departamentos"
+        verbose_name = "Sucursal"
+        verbose_name_plural = "Sucursales"
 
     def __str__(self):
         return self.nombre
 
+    @property
+    def codigo(self):
+        """Identificador corto y estable para ordenar y referenciar la sede."""
+        return f"S{self.pk:02d}" if self.pk else "S--"
+
+
+class Departamento(models.Model):
+    """Área de una sucursal que opera una o varias cajas.
+
+    Cada sucursal tiene sus propios departamentos: dos sucursales pueden tener
+    un departamento con el mismo nombre o identificador sin chocar.
+    """
+
+    sucursal = models.ForeignKey(
+        Sucursal,
+        on_delete=models.PROTECT,
+        related_name="departamentos",
+        verbose_name="Sucursal",
+    )
+    nombre = models.CharField(max_length=60, verbose_name="Nombre")
+    slug = models.SlugField(max_length=60, verbose_name="Identificador")
+    orden = models.PositiveIntegerField(default=0, verbose_name="Orden")
+    activo = models.BooleanField(default=True, verbose_name="Activo")
+
+    class Meta:
+        ordering = ["sucursal__orden", "orden", "nombre"]
+        verbose_name = "Departamento"
+        verbose_name_plural = "Departamentos"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["sucursal", "nombre"],
+                name="unique_departamento_nombre_por_sucursal",
+            ),
+            models.UniqueConstraint(
+                fields=["sucursal", "slug"],
+                name="unique_departamento_slug_por_sucursal",
+            ),
+        ]
+
+    def __str__(self):
+        if self.sucursal_id:
+            return f"{self.nombre} ({self.sucursal.nombre})"
+        return self.nombre
+
 
 class Caja(models.Model):
-    """Caja registradora perteneciente a un departamento."""
+    """Caja registradora perteneciente a una sucursal y departamento."""
 
+    sucursal = models.ForeignKey(
+        Sucursal,
+        on_delete=models.PROTECT,
+        related_name="cajas",
+        verbose_name="Sucursal",
+    )
     departamento = models.ForeignKey(
         Departamento,
         on_delete=models.CASCADE,
@@ -36,18 +88,18 @@ class Caja(models.Model):
     activo = models.BooleanField(default=True, verbose_name="Activa")
 
     class Meta:
-        ordering = ["departamento__orden", "numero"]
+        ordering = ["sucursal__orden", "departamento__orden", "numero"]
         verbose_name = "Caja"
         verbose_name_plural = "Cajas"
         constraints = [
             models.UniqueConstraint(
-                fields=["departamento", "numero"],
-                name="unique_caja_por_departamento",
+                fields=["sucursal", "departamento", "numero"],
+                name="unique_caja_por_sucursal_departamento",
             )
         ]
 
     def __str__(self):
-        return f"{self.departamento.nombre} - {self.nombre}"
+        return f"{self.sucursal.nombre} - {self.departamento.nombre} - {self.nombre}"
 
 
 class TurnoChoices(models.TextChoices):
@@ -542,6 +594,14 @@ class EgresoGeneral(models.Model):
     fecha_registro = models.DateTimeField(
         auto_now_add=True,
         verbose_name="Fecha de registro",
+    )
+    sucursal = models.ForeignKey(
+        Sucursal,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="egresos_generales",
+        verbose_name="Sucursal",
     )
     usuario = models.ForeignKey(
         User,

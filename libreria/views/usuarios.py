@@ -6,6 +6,8 @@ from django.core.paginator import Paginator
 from .auth import eliminar_permitido, es_soporte_gestion
 from ..models import PerfilUsuario
 from ..forms import UserForm, PerfilUsuarioForm
+from cuadre_caja.forms import SucursalForm
+from cuadre_caja.models import Sucursal
 
 @login_required
 @user_passes_test(es_soporte_gestion, login_url='index')
@@ -71,3 +73,46 @@ def usuarios_eliminar(request, id):
     perfil.user.delete()
     messages.success(request, 'Usuario eliminado exitosamente.')
     return redirect('usuarios.index')
+
+
+@login_required
+@user_passes_test(es_soporte_gestion, login_url='index')
+def sucursales_index(request):
+    """Listado y registro de sucursales (solo Soporte)."""
+    if request.method == 'POST':
+        form = SucursalForm(request.POST)
+        if form.is_valid():
+            sucursal = form.save()
+            messages.success(
+                request, f'Sucursal “{sucursal.nombre}” registrada.'
+            )
+            return redirect('usuarios.sucursales')
+    else:
+        form = SucursalForm()
+
+    sucursales = Sucursal.objects.all().order_by('orden', 'nombre')
+    return render(
+        request,
+        'usuarios/sucursales.html',
+        {'form': form, 'sucursales': sucursales},
+    )
+
+
+@login_required
+@user_passes_test(es_soporte_gestion, login_url='index')
+def sucursal_editar(request, id):
+    """Edita una sucursal existente (solo Soporte)."""
+    sucursal = get_object_or_404(Sucursal, id=id)
+    if request.method == 'POST':
+        form = SucursalForm(request.POST, instance=sucursal)
+        if form.is_valid():
+            form.save()
+            messages.success(request, 'Sucursal actualizada correctamente.')
+            return redirect('usuarios.sucursales')
+    else:
+        form = SucursalForm(instance=sucursal)
+    return render(
+        request,
+        'usuarios/sucursal_form.html',
+        {'form': form, 'sucursal': sucursal},
+    )

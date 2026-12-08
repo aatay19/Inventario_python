@@ -132,7 +132,7 @@
     <ol class="breadcrumb mb-0">
         <li class="breadcrumb-item"><a href="{% url 'cuadre_caja:index' %}" class="text-decoration-none">Departamentos</a></li>
         <li class="breadcrumb-item">
-            <a href="{% url 'cuadre_caja:departamento_detalle' caja.departamento.slug %}" class="text-decoration-none">
+            <a href="{% url 'cuadre_caja:departamento_detalle' caja.departamento.sucursal_id caja.departamento.slug %}" class="text-decoration-none">
                 {{ caja.departamento.nombre }}
             </a>
         </li>
@@ -144,8 +144,15 @@
     <div class="d-flex align-items-center gap-3">
         <span class="caja-numero">{{ caja.numero }}</span>
         <div>
-            <h1 class="cc-title mb-0">Registrar</h1>
-            <p class="text-muted mb-0">{{ caja.departamento.nombre }} · {{ caja.nombre }}</p>
+            <h1 class="cc-title mb-0">
+                Registrar
+                {% if caja.sucursal %}
+                <span class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle fs-6 align-middle ms-2">
+                    <i class="bi bi-shop me-1"></i>{{ caja.sucursal.codigo }} · {{ caja.sucursal.nombre }}
+                </span>
+                {% endif %}
+            </h1>
+            <p class="text-muted mb-0">{{ caja.sucursal.nombre }} · {{ caja.departamento.nombre }} · {{ caja.nombre }}</p>
         </div>
     </div>
     {% if turno_fijo %}
@@ -941,7 +948,7 @@
                     <button type="submit" id="btn-guardar-cierre" class="btn btn-success w-100 mt-3">
                         <i class="bi bi-check2-circle me-1"></i> Guardar cierre
                     </button>
-                    <a href="{% url 'cuadre_caja:departamento_detalle' caja.departamento.slug %}"
+                    <a href="{% url 'cuadre_caja:departamento_detalle' caja.departamento.sucursal_id caja.departamento.slug %}"
                         class="btn btn-light border w-100 mt-2">
                         Cancelar
                     </a>

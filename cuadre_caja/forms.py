@@ -16,6 +16,7 @@ from .models import (
     MONEDA_POR_METODO,
     MONEDA_USD,
     MetodoPagoChoices,
+    Sucursal,
     TipoSalidaChoices,
     TurnoChoices,
     CierreTransaccion,
@@ -53,8 +54,34 @@ def _conservar_banco_heredado(field, valor):
     field.choices = [*field.choices, (valor, valor)]
 
 
+class SucursalChoiceField(forms.ModelChoiceField):
+    """Muestra el identificador corto junto al nombre de la sucursal."""
+
+    def label_from_instance(self, obj):
+        return f"{obj.codigo} · {obj.nombre}"
+
+
+class DepartamentoChoiceField(forms.ModelChoiceField):
+    """Muestra el departamento junto a su sucursal para evitar ambigüedad."""
+
+    def label_from_instance(self, obj):
+        if obj.sucursal_id:
+            return f"{obj.nombre} — {obj.sucursal.codigo} {obj.sucursal.nombre}"
+        return obj.nombre
+
+
+class CajaChoiceField(forms.ModelChoiceField):
+    """Muestra la caja con su sucursal y departamento."""
+
+    def label_from_instance(self, obj):
+        return (
+            f"{obj.nombre} — {obj.departamento.nombre} "
+            f"({obj.sucursal.codigo} {obj.sucursal.nombre})"
+        )
+
+
 class DepartamentoForm(forms.ModelForm):
-    """Registro y edición de un departamento."""
+    """Registro y edición de un departamento dentro de una sucursal."""
 
     slug = forms.SlugField(
         label="Identificador",
@@ -71,8 +98,9 @@ class DepartamentoForm(forms.ModelForm):
 
     class Meta:
         model = Departamento
-        fields = ["nombre", "slug", "orden", "activo"]
+        fields = ["sucursal", "nombre", "slug", "orden", "activo"]
         widgets = {
+            "sucursal": forms.Select(attrs={"class": "form-select"}),
             "nombre": forms.TextInput(
                 attrs={
                     "class": "form-control",
@@ -89,6 +117,23 @@ class DepartamentoForm(forms.ModelForm):
             "activo": forms.CheckboxInput(attrs={"class": "form-check-input"}),
         }
 
+    def __init__(self, *args, sucursales=None, sucursal_fija=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        sucursales_qs = (
+            sucursales
+            if sucursales is not None
+            else Sucursal.objects.filter(activo=True)
+        )
+        self.fields["sucursal"].queryset = sucursales_qs
+        if sucursal_fija:
+            self.fields["sucursal"].queryset = Sucursal.objects.filter(
+                pk=sucursal_fija.pk
+            )
+            self.fields["sucursal"].initial = sucursal_fija
+            self.fields["sucursal"].disabled = True
+        elif not self.is_bound and sucursales_qs.count() == 1:
+            self.fields["sucursal"].initial = sucursales_qs.first()
+
     def clean_slug(self):
         slug = (self.cleaned_data.get("slug") or "").strip()
         if not slug:
@@ -96,14 +141,32 @@ class DepartamentoForm(forms.ModelForm):
         if not slug:
             raise forms.ValidationError("Indica un identificador para el departamento.")
 
-        existentes = Departamento.objects.filter(slug=slug)
+        sucursal = self.cleaned_data.get("sucursal")
+        existentes = Departamento.objects.filter(sucursal=sucursal, slug=slug)
         if self.instance.pk:
             existentes = existentes.exclude(pk=self.instance.pk)
         if existentes.exists():
             raise forms.ValidationError(
-                "Ya existe un departamento con ese identificador."
+                "Ya existe un departamento con ese identificador en esta sucursal."
             )
         return slug
+
+    def clean(self):
+        cleaned = super().clean()
+        sucursal = cleaned.get("sucursal")
+        nombre = (cleaned.get("nombre") or "").strip()
+        if sucursal and nombre:
+            existentes = Departamento.objects.filter(
+                sucursal=sucursal, nombre__iexact=nombre
+            )
+            if self.instance.pk:
+                existentes = existentes.exclude(pk=self.instance.pk)
+            if existentes.exists():
+                self.add_error(
+                    "nombre",
+                    "Ya existe un departamento con ese nombre en esta sucursal.",
+                )
+        return cleaned
 
 
 class CajaForm(forms.ModelForm):
@@ -143,17 +206,50 @@ class CajaForm(forms.ModelForm):
 
     def clean_numero(self):
         numero = self.cleaned_data.get("numero")
-        if self.departamento and numero:
+        sucursal = (
+            self.departamento.sucursal
+            if self.departamento
+            else self.instance.sucursal
+        )
+        if self.departamento and numero and sucursal:
             existentes = Caja.objects.filter(
-                departamento=self.departamento, numero=numero
+                sucursal=sucursal,
+                departamento=self.departamento,
+                numero=numero,
             )
             if self.instance.pk:
                 existentes = existentes.exclude(pk=self.instance.pk)
             if existentes.exists():
                 raise forms.ValidationError(
-                    "Ya existe una caja con ese número en este departamento."
+                    "Ya existe una caja con ese número en esta sucursal y departamento."
                 )
         return numero
+
+
+class SucursalForm(forms.ModelForm):
+    """Registro y edición de una sucursal."""
+
+    class Meta:
+        model = Sucursal
+        fields = ["nombre", "direccion", "orden", "activo"]
+        widgets = {
+            "nombre": forms.TextInput(
+                attrs={
+                    "class": "form-control",
+                    "placeholder": "Nombre de la sucursal",
+                }
+            ),
+            "direccion": forms.TextInput(
+                attrs={
+                    "class": "form-control",
+                    "placeholder": "Dirección (opcional)",
+                }
+            ),
+            "orden": forms.NumberInput(
+                attrs={"class": "form-control", "min": "0", "placeholder": "0"}
+            ),
+            "activo": forms.CheckboxInput(attrs={"class": "form-check-input"}),
+        }
 
 
 class CierreCajaForm(forms.ModelForm):
@@ -680,10 +776,18 @@ class EgresoGeneralForm(forms.ModelForm):
             }
         ),
     )
+    sucursal = SucursalChoiceField(
+        label="Sucursal",
+        queryset=Sucursal.objects.none(),
+        required=False,
+        empty_label="Selecciona una sucursal",
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
 
     class Meta:
         model = EgresoGeneral
         fields = [
+            "sucursal",
             "tipo",
             "cedula",
             "telefono",
@@ -696,7 +800,7 @@ class EgresoGeneralForm(forms.ModelForm):
             "motivo",
         ]
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, sucursales=None, sucursal_fija=None, **kwargs):
         super().__init__(*args, **kwargs)
         banco = (
             self.data.get(self.add_prefix("banco"))
@@ -704,6 +808,21 @@ class EgresoGeneralForm(forms.ModelForm):
             else self.initial.get("banco")
         )
         _conservar_banco_heredado(self.fields["banco"], banco)
+
+        sucursales_qs = (
+            sucursales
+            if sucursales is not None
+            else Sucursal.objects.filter(activo=True)
+        )
+        self.fields["sucursal"].queryset = sucursales_qs
+        if sucursal_fija:
+            self.fields["sucursal"].queryset = Sucursal.objects.filter(
+                pk=sucursal_fija.pk
+            )
+            self.fields["sucursal"].initial = sucursal_fija
+            self.fields["sucursal"].disabled = True
+        elif not self.is_bound and sucursales_qs.count() == 1:
+            self.fields["sucursal"].initial = sucursales_qs.first()
 
     def clean_monto(self):
         monto = self.cleaned_data.get("monto")
@@ -1122,7 +1241,14 @@ ImagenCierreFormSet = forms.inlineformset_factory(
 
 
 class CierreHistorialFiltroForm(forms.Form):
-    departamento = forms.ModelChoiceField(
+    sucursal = SucursalChoiceField(
+        label="Sucursal",
+        queryset=Sucursal.objects.none(),
+        required=False,
+        empty_label="Todas las sucursales",
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    departamento = DepartamentoChoiceField(
         label="Departamento",
         queryset=Departamento.objects.none(),
         required=False,
@@ -1153,9 +1279,48 @@ class CierreHistorialFiltroForm(forms.Form):
         widget=forms.DateInput(attrs={"class": "form-control", "type": "date"}),
     )
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, sucursales=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["departamento"].queryset = Departamento.objects.filter(activo=True)
+        sucursales_qs = (
+            sucursales
+            if sucursales is not None
+            else Sucursal.objects.filter(activo=True)
+        )
+        self.fields["sucursal"].queryset = sucursales_qs
+        if sucursales_qs.count() == 1:
+            self.fields["sucursal"].initial = sucursales_qs.first()
+        self.fields["departamento"].queryset = Departamento.objects.filter(
+            activo=True, sucursal__in=sucursales_qs
+        ).select_related("sucursal")
+
+
+class EgresoFiltroForm(forms.Form):
+    """Filtros del listado de egresos independientes."""
+
+    sucursal = SucursalChoiceField(
+        label="Sucursal",
+        queryset=Sucursal.objects.none(),
+        required=False,
+        empty_label="Todas las sucursales",
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    tipo = forms.ChoiceField(
+        label="Tipo",
+        required=False,
+        choices=[("", "Todos los tipos")] + list(TipoSalidaChoices.choices),
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+
+    def __init__(self, *args, sucursales=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        sucursales_qs = (
+            sucursales
+            if sucursales is not None
+            else Sucursal.objects.filter(activo=True)
+        )
+        self.fields["sucursal"].queryset = sucursales_qs
+        if sucursales_qs.count() == 1:
+            self.fields["sucursal"].initial = sucursales_qs.first()
 
 
 class ReporteFiltroForm(forms.Form):
@@ -1189,14 +1354,21 @@ class ReporteFiltroForm(forms.Form):
             attrs={"class": "form-control", "type": "date"},
         ),
     )
-    departamento = forms.ModelChoiceField(
+    departamento = DepartamentoChoiceField(
         label="Departamento",
         queryset=Departamento.objects.none(),
         required=False,
         empty_label="Todos los departamentos",
         widget=forms.Select(attrs={"class": "form-select"}),
     )
-    caja = forms.ModelChoiceField(
+    sucursal = SucursalChoiceField(
+        label="Sucursal",
+        queryset=Sucursal.objects.none(),
+        required=False,
+        empty_label="Todas las sucursales",
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    caja = CajaChoiceField(
         label="Caja",
         queryset=Caja.objects.none(),
         required=False,
@@ -1210,12 +1382,24 @@ class ReporteFiltroForm(forms.Form):
         widget=forms.Select(attrs={"class": "form-select"}),
     )
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, sucursales=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["departamento"].queryset = Departamento.objects.filter(activo=True)
-        self.fields["caja"].queryset = Caja.objects.filter(activo=True).select_related(
-            "departamento"
-        ).order_by("departamento__orden", "departamento__nombre", "numero")
+        sucursales_qs = (
+            sucursales
+            if sucursales is not None
+            else Sucursal.objects.filter(activo=True)
+        )
+        self.fields["sucursal"].queryset = sucursales_qs
+        if sucursales_qs.count() == 1:
+            self.fields["sucursal"].initial = sucursales_qs.first()
+        self.fields["departamento"].queryset = Departamento.objects.filter(
+            activo=True, sucursal__in=sucursales_qs
+        ).select_related("sucursal")
+        self.fields["caja"].queryset = (
+            Caja.objects.filter(activo=True, sucursal__in=sucursales_qs)
+            .select_related("departamento", "sucursal")
+            .order_by("sucursal__orden", "departamento__orden", "numero")
+        )
 
 
 

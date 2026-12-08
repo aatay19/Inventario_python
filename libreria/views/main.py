@@ -97,7 +97,7 @@ def hub(request):
         secciones.append({
             'nombre': 'Cuadre de Caja',
             'descripcion': 'Gestión de turnos, ingresos, egresos y cierre de caja.',
-            'url_name': 'cuadre_caja:index',
+            'url_name': 'cuadre_caja:seleccionar_sucursal',
             'icono': 'bi-cash-coin',
             'color': 'warning',
             'gradiente': 'linear-gradient(135deg, #fbbc04, #e37400)',
@@ -129,7 +129,7 @@ def index(request):
 
     # Los roles exclusivos de caja solo ven el módulo de Cuadre de Caja.
     if rol in {'supervisor_caja', 'cuadre_caja', 'parque_cuadre'}:
-        return redirect('cuadre_caja:index')
+        return redirect('cuadre_caja:seleccionar_sucursal')
 
     if rol in {'historial_abonos', 'abonos_estadisticas_nino'}:
         return redirect('hub')

@@ -45,6 +45,7 @@ from .models import (
     EgresoCierre,
     EstadoSesionChoices,
     NovedadCierre,
+    Sucursal,
     TipoAjusteChoices,
 )
 from .services import (
@@ -65,12 +66,18 @@ from .services import (
 # ──────────────────────────────────────────────────────────────────────────────
 
 
+def _sucursal_prueba():
+    """Sucursal por defecto para las cajas creadas en las pruebas."""
+    return Sucursal.objects.get_or_create(nombre="Sucursal de prueba")[0]
+
+
 def _crear_usuario(username, rol=None, superuser=False):
     """Crea un usuario con perfil de caja y, opcionalmente, permisos de admin."""
     usuario = get_user_model().objects.create_user(username=username, password="clave123")
     if rol:
         usuario.perfilusuario.rol = rol
-        usuario.perfilusuario.save(update_fields=["rol"])
+        usuario.perfilusuario.sucursal = _sucursal_prueba()
+        usuario.perfilusuario.save(update_fields=["rol", "sucursal"])
     if superuser:
         usuario.is_superuser = True
         usuario.is_staff = True
@@ -237,9 +244,10 @@ class CierreAtomicoTests(TestCase):
     def setUp(self):
         self.usuario = _crear_usuario("cierre_admin", superuser=True)
         self.departamento = Departamento.objects.create(
+            sucursal=_sucursal_prueba(),
             nombre="Cierre atómico", slug="cierre-atomico"
         )
-        self.caja = Caja.objects.create(
+        self.caja = Caja.objects.create(sucursal=_sucursal_prueba(),
             departamento=self.departamento, nombre="Caja 1", numero=1
         )
 
@@ -390,9 +398,10 @@ class AjustesSupervisoraTests(TestCase):
             "ajuste_supervisor", rol="supervisor_cuadre_caja"
         )
         self.departamento = Departamento.objects.create(
+            sucursal=_sucursal_prueba(),
             nombre="Ajustes caja", slug="ajustes-caja"
         )
-        self.caja = Caja.objects.create(
+        self.caja = Caja.objects.create(sucursal=_sucursal_prueba(),
             departamento=self.departamento, nombre="Caja ajustes", numero=2
         )
         self.cierre = CierreCaja.objects.create(
@@ -802,9 +811,10 @@ class RechazoCajaCerradaTests(TestCase):
             "rechazo_supervisor", rol="supervisor_cuadre_caja"
         )
         self.departamento = Departamento.objects.create(
+            sucursal=_sucursal_prueba(),
             nombre="Rechazos", slug="rechazos"
         )
-        self.caja = Caja.objects.create(
+        self.caja = Caja.objects.create(sucursal=_sucursal_prueba(),
             departamento=self.departamento, nombre="Caja rechazos", numero=3
         )
 
@@ -1003,9 +1013,10 @@ class ConcurrenciaCierreTests(TransactionTestCase):
             "concurrencia_supervisor", rol="supervisor_cuadre_caja"
         )
         self.departamento = Departamento.objects.create(
+            sucursal=_sucursal_prueba(),
             nombre="Concurrencia", slug="concurrencia"
         )
-        self.caja = Caja.objects.create(
+        self.caja = Caja.objects.create(sucursal=_sucursal_prueba(),
             departamento=self.departamento, nombre="Caja concurrente", numero=4
         )
 
@@ -1222,9 +1233,10 @@ class RolesRestringidosTests(TestCase):
             "rol_abonos_nino", rol="abonos_estadisticas_nino"
         )
         self.departamento = Departamento.objects.create(
+            sucursal=_sucursal_prueba(),
             nombre="Depto Roles", slug="depto-roles"
         )
-        self.caja = Caja.objects.create(
+        self.caja = Caja.objects.create(sucursal=_sucursal_prueba(),
             departamento=self.departamento, nombre="Caja Roles", numero=9
         )
         self.cierre = CierreCaja.objects.create(
@@ -1301,9 +1313,10 @@ class MovimientoFondoCuadreTests(TestCase):
     def setUp(self):
         self.usuario = _crear_usuario("fondo_cajera", rol="cuadre_caja")
         self.departamento = Departamento.objects.create(
+            sucursal=_sucursal_prueba(),
             nombre="Depto Fondo", slug="depto-fondo"
         )
-        self.caja = Caja.objects.create(
+        self.caja = Caja.objects.create(sucursal=_sucursal_prueba(),
             departamento=self.departamento, nombre="Caja Fondo", numero=10
         )
 
@@ -1387,9 +1400,10 @@ class RevisionBancoTests(TestCase):
     def setUp(self):
         self.admin = _crear_usuario("rev_admin", superuser=True)
         self.departamento = Departamento.objects.create(
+            sucursal=_sucursal_prueba(),
             nombre="Depto Rev", slug="depto-rev"
         )
-        self.caja = Caja.objects.create(
+        self.caja = Caja.objects.create(sucursal=_sucursal_prueba(),
             departamento=self.departamento, nombre="Caja Rev", numero=11
         )
         self.cierre = CierreCaja.objects.create(
@@ -1492,9 +1506,10 @@ class NotasSelectPagoMovilTransferenciaTests(TestCase):
         self.supervisor = _crear_usuario("nota_super", rol="supervisor_cuadre_caja")
         self.admin = _crear_usuario("nota_admin", rol="admin")
         self.departamento = Departamento.objects.create(
+            sucursal=_sucursal_prueba(),
             nombre="Depto Notas", slug="depto-notas"
         )
-        self.caja = Caja.objects.create(
+        self.caja = Caja.objects.create(sucursal=_sucursal_prueba(),
             departamento=self.departamento, nombre="Caja Notas", numero=12
         )
 
@@ -1644,9 +1659,10 @@ class CajeraNoModificaConfirmacionesTests(TestCase):
     def setUp(self):
         self.cajera = _crear_usuario("cajera_confirmaciones", rol="cuadre_caja")
         self.departamento = Departamento.objects.create(
+            sucursal=_sucursal_prueba(),
             nombre="Depto confirmaciones", slug="depto-confirmaciones"
         )
-        self.caja = Caja.objects.create(
+        self.caja = Caja.objects.create(sucursal=_sucursal_prueba(),
             departamento=self.departamento, nombre="Caja confirmaciones", numero=31
         )
         self.hoy = timezone.localdate()
@@ -1884,9 +1900,10 @@ class ConfirmadoBancoAutosaveTests(TestCase):
 
     def setUp(self):
         self.departamento = Departamento.objects.create(
+            sucursal=_sucursal_prueba(),
             nombre="Depto confirmado autosave", slug="depto-confirmado-autosave"
         )
-        self.caja = Caja.objects.create(
+        self.caja = Caja.objects.create(sucursal=_sucursal_prueba(),
             departamento=self.departamento,
             nombre="Caja confirmado autosave",
             numero=32,

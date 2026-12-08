@@ -317,10 +317,11 @@ class UserForm(forms.ModelForm):
 class PerfilUsuarioForm(forms.ModelForm):
     class Meta:
         model = PerfilUsuario
-        fields = ['cedula', 'rol', 'telefono', 'direccion']
+        fields = ['cedula', 'rol', 'sucursal', 'telefono', 'direccion']
         widgets = {
             'cedula': forms.TextInput(attrs={'class': 'form-control'}),
             'rol': forms.Select(attrs={'class': 'form-select'}),
+            'sucursal': forms.Select(attrs={'class': 'form-select'}),
             'telefono': forms.TextInput(attrs={'class': 'form-control'}),
             'direccion': forms.Textarea(attrs={'class': 'form-control', 'rows': 3}),
         }

@@ -97,6 +97,8 @@ urlpatterns = [
     path('usuarios/editar<int:id>', views.usuarios_editar, name='usuarios.editar'),
     path('usuarios/eliminar<int:id>', views.usuarios_eliminar, name='usuarios.eliminar'),
     path('usuarios/editar/<int:id>', views.usuarios_editar, name='usuarios.editar'),
+    path('usuarios/sucursales', views.sucursales_index, name='usuarios.sucursales'),
+    path('usuarios/sucursales/<int:id>/editar', views.sucursal_editar, name='usuarios.sucursal_editar'),
 
     # Backup
     path('configuracion/backup', views.realizar_copia_seguridad, name='backup'),

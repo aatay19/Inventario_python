@@ -7,17 +7,22 @@ app_name = "cuadre_caja"
 urlpatterns = [
     path("", views.index, name="index"),
     path(
+        "seleccionar-sucursal/",
+        views.seleccionar_sucursal,
+        name="seleccionar_sucursal",
+    ),
+    path(
         "departamentos/nuevo/",
         views.departamento_crear,
         name="departamento_crear",
     ),
     path(
-        "departamento/<slug:slug>/",
+        "departamento/<int:sucursal_id>/<slug:slug>/",
         views.departamento_detalle,
         name="departamento_detalle",
     ),
     path(
-        "departamento/<slug:slug>/cajas/nueva/",
+        "departamento/<int:sucursal_id>/<slug:slug>/cajas/nueva/",
         views.caja_crear,
         name="caja_crear",
     ),
@@ -38,7 +43,7 @@ urlpatterns = [
         name="sesion_estado",
     ),
     path(
-        "departamento/<slug:slug>/estado/",
+        "departamento/<int:sucursal_id>/<slug:slug>/estado/",
         views.departamento_estado,
         name="departamento_estado",
     ),

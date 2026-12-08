@@ -18,7 +18,7 @@
             <i class="bi bi-calendar3 me-1"></i>
             {{ fecha_inicio|date:"d/m/Y" }}{% if fecha_inicio != fecha_fin %} - {{ fecha_fin|date:"d/m/Y" }}{% endif %}
         </span>
-        <a href="{% url 'cuadre_caja:historial' %}?desde={{ fecha_inicio|date:'Y-m-d' }}&hasta={{ fecha_fin|date:'Y-m-d' }}{% if turno %}&turno={{ turno }}{% endif %}{% if departamento %}&departamento={{ departamento.id }}{% endif %}"
+        <a href="{% url 'cuadre_caja:historial' %}?desde={{ fecha_inicio|date:'Y-m-d' }}&hasta={{ fecha_fin|date:'Y-m-d' }}{% if turno %}&turno={{ turno }}{% endif %}{% if departamento %}&departamento={{ departamento.id }}{% endif %}{% if sucursal %}&sucursal={{ sucursal.id }}{% endif %}"
             class="btn btn-outline-success">
             <i class="bi bi-clock-history me-1"></i> Ver en historial
         </a>
@@ -67,6 +67,10 @@
                 <label class="form-label small fw-semibold">{{ form.departamento.label }}</label>
                 {{ form.departamento }}
             </div>
+            <div class="col-12 col-md-2">
+                <label class="form-label small fw-semibold">{{ form.sucursal.label }}</label>
+                {{ form.sucursal }}
+            </div>
             <div class="col-6 col-md-2">
                 <label class="form-label small fw-semibold">{{ form.caja.label }}</label>
                 {{ form.caja }}
@@ -85,11 +89,16 @@
             </div>
         </form>
 
-        {% if departamento or caja or turno %}
+        {% if departamento or caja or turno or sucursal %}
         <div class="d-flex flex-wrap gap-2 mt-3">
+            {% if sucursal %}
+            <span class="badge bg-light text-secondary border">
+                <i class="bi bi-shop me-1"></i>{{ sucursal.codigo }} · {{ sucursal.nombre }}
+            </span>
+            {% endif %}
             {% if departamento %}
             <span class="badge bg-light text-secondary border">
-                <i class="bi bi-diagram-3 me-1"></i>{{ departamento.nombre }}
+                <i class="bi bi-diagram-3 me-1"></i>{{ departamento.sucursal.codigo }} · {{ departamento.nombre }}
             </span>
             {% endif %}
             {% if caja %}
@@ -230,6 +239,7 @@
                 <thead>
                     <tr>
                         <th>Fecha</th>
+                        <th>Sucursal</th>
                         <th>Caja</th>
                         <th>Turno</th>
                         <th>Tipo</th>
@@ -242,6 +252,10 @@
                     {% for movimiento in adicionales_recientes %}
                     <tr>
                         <td class="text-nowrap">{{ movimiento.cierre.fecha|date:"d/m/Y" }}</td>
+                        <td class="text-nowrap">
+                            <span class="badge bg-primary-subtle text-primary-emphasis">{{ movimiento.cierre.caja.sucursal.codigo }}</span>
+                            {{ movimiento.cierre.caja.sucursal.nombre }}
+                        </td>
                         <td>{{ movimiento.cierre.caja.numero }}</td>
                         <td>{{ movimiento.cierre.get_turno_display }}</td>
                         <td><span class="badge bg-primary-subtle text-primary-emphasis">{{ movimiento.get_tipo_display }}</span></td>
@@ -324,6 +338,7 @@
                 <thead>
                     <tr>
                         <th>Fecha</th>
+                        <th>Sucursal</th>
                         <th>Tipo</th>
                         <th>Motivo</th>
                         <th>Banco</th>
@@ -336,6 +351,14 @@
                     {% for egreso in egresos_independientes %}
                     <tr>
                         <td class="text-nowrap">{{ egreso.fecha_registro|date:"d/m/Y H:i" }}</td>
+                        <td class="text-nowrap">
+                            {% if egreso.sucursal %}
+                            <span class="badge bg-primary-subtle text-primary-emphasis">{{ egreso.sucursal.codigo }}</span>
+                            {{ egreso.sucursal.nombre }}
+                            {% else %}
+                            <span class="text-muted">Sin sucursal</span>
+                            {% endif %}
+                        </td>
                         <td>
                             {% if egreso.es_abono %}
                             <span class="badge bg-info-subtle text-info-emphasis">{{ egreso.get_tipo_display }}</span>
@@ -366,6 +389,51 @@
     </div>
 </div>
 
+{% if secciones_sucursal %}
+<div class="card cc-card mb-4">
+    <div class="card-header bg-white border-0 pt-3 px-3 px-lg-4">
+        <h5 class="mb-0 fw-bold">
+            <i class="bi bi-shop me-2 text-primary"></i>Resumen por sucursal
+        </h5>
+        <p class="small text-muted mb-0">
+            Totales ordenados por el identificador de cada sede.
+        </p>
+    </div>
+    <div class="card-body px-0 pb-0">
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th class="ps-3">Identificador</th>
+                        <th>Sucursal</th>
+                        <th class="text-end">Cierres</th>
+                        <th class="text-end">Total Bs</th>
+                        <th class="text-end">Total USD</th>
+                        <th class="text-end">Total en Bs</th>
+                        <th class="text-end pe-3">Total en $</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for seccion in secciones_sucursal %}
+                    <tr>
+                        <td class="ps-3">
+                            <span class="badge bg-primary-subtle text-primary-emphasis">{{ seccion.sucursal.codigo }}</span>
+                        </td>
+                        <td class="fw-semibold">{{ seccion.sucursal.nombre }}</td>
+                        <td class="text-end">{{ seccion.cantidad }}</td>
+                        <td class="text-end monto">{{ seccion.total_bs|floatformat:2 }}</td>
+                        <td class="text-end monto">{{ seccion.total_usd|floatformat:2 }}</td>
+                        <td class="text-end monto">{{ seccion.total_equivalente_bs|floatformat:2 }}</td>
+                        <td class="text-end monto fw-semibold text-primary pe-3">{{ seccion.total_equivalente_usd|floatformat:2 }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endif %}
+
 {% if secciones_departamento %}
 <div class="card cc-card mb-4">
     <div class="card-header bg-white border-0 pt-3 px-3 px-lg-4">
@@ -384,7 +452,9 @@
                         aria-expanded="{% if forloop.first %}true{% else %}false{% endif %}"
                         aria-controls="depto-{{ grupo.departamento.id }}">
                         <span class="fw-bold text-uppercase small">
+                            <span class="badge bg-primary-subtle text-primary-emphasis me-1">{{ grupo.departamento.sucursal.codigo }}</span>
                             <i class="bi bi-diagram-3 me-1"></i>{{ grupo.departamento.nombre }}
+                            <span class="text-lowercase fw-normal text-muted">· {{ grupo.departamento.sucursal.nombre }}</span>
                         </span>
                         {% if not grupo.departamento.activo %}
                         <span class="badge bg-secondary-subtle text-secondary-emphasis ms-2">Inactivo</span>
@@ -457,7 +527,7 @@
                         {% endif %}
 
                         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 bg-light rounded-3 px-3 py-2 mt-3">
-                            <span class="fw-semibold">Total {{ grupo.departamento.nombre }}</span>
+                            <span class="fw-semibold">Total {{ grupo.departamento.sucursal.codigo }} · {{ grupo.departamento.nombre }}</span>
                             <span class="small text-muted">Cierres: <strong class="text-dark">{{ grupo.cantidad }}</strong></span>
                             <span class="small text-muted">Bs <strong class="text-dark">{{ grupo.total_bs|floatformat:2 }}</strong></span>
                             <span class="small text-muted">USD <strong class="text-dark">{{ grupo.total_usd|floatformat:2 }}</strong></span>
@@ -661,13 +731,15 @@
                     '<div class="table-responsive">' +
                     '<table class="table table-sm align-middle mb-0">' +
                     '<thead><tr>' +
-                    '<th>Departamento</th><th>Caja</th><th>Turno</th><th>Estado</th>' +
+                    '<th>Sucursal</th><th>Departamento</th><th>Caja</th><th>Turno</th><th>Estado</th>' +
                     '<th class="text-end">Bs</th><th class="text-end">USD</th>' +
                     '<th class="text-end">Total en Bs</th>' +
                     '</tr></thead><tbody>';
                 datos.cajas.forEach(function (fila) {
                     const cerrada = fila.estado === 'cerrada';
                     html += '<tr>' +
+                        '<td><span class="badge bg-primary-subtle text-primary-emphasis">' +
+                            esc(fila.sucursal_codigo || '—') + '</span> ' + esc(fila.sucursal) + '</td>' +
                         '<td>' + esc(fila.departamento) + '</td>' +
                         '<td>' + esc(fila.caja) + '</td>' +
                         '<td>' + esc(fila.turno) + '</td>' +

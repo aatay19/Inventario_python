@@ -21,6 +21,10 @@
             <i class="bi bi-arrow-down-circle me-1"></i> Egresos / Devoluciones / Abonos
         </a>
         <span class="cc-chip bg-white text-secondary border">
+            <i class="bi bi-shop me-1"></i>
+            {% if cuadre_sucursal_actual %}{{ cuadre_sucursal_actual.codigo }} · {{ cuadre_sucursal_actual.nombre }}{% elif cuadre_ver_todas_sucursales %}Todas las sucursales{% else %}Sin sucursal asignada{% endif %}
+        </span>
+        <span class="cc-chip bg-white text-secondary border">
             <i class="bi bi-calendar3 me-1"></i> {{ hoy|date:"d/m/Y" }}
         </span>
         <span class="cc-chip bg-white text-secondary border">
@@ -32,10 +36,79 @@
     </div>
 </div>
 
+{% if mostrar_por_sucursal and grupos_sucursales %}
+    {% for grupo in grupos_sucursales %}
+    <div class="mb-5">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pb-2 mb-3 border-bottom">
+            <h4 class="fw-bold mb-0">
+                <i class="bi bi-shop me-2 text-success"></i>
+                {% if grupo.sucursal %}{{ grupo.sucursal.codigo }} · {{ grupo.sucursal.nombre }}{% else %}Sin sucursal{% endif %}
+            </h4>
+            <div class="d-flex gap-2">
+                <span class="badge bg-white text-secondary border">
+                    <i class="bi bi-grid-3x3-gap me-1"></i>{{ grupo.total_cajas }} caja{{ grupo.total_cajas|pluralize:"s" }}
+                </span>
+                <span class="badge bg-success-subtle text-success-emphasis">
+                    <i class="bi bi-check2-circle me-1"></i>{{ grupo.cierres_hoy }} cuadres hoy
+                </span>
+            </div>
+        </div>
+        <div class="row g-4">
+            {% for bloque in grupo.departamentos %}
+            <div class="col-12 col-md-6 col-xl-4">
+                <a href="{% url 'cuadre_caja:departamento_detalle' bloque.departamento.sucursal_id bloque.departamento.slug %}"
+                    class="text-decoration-none text-reset d-block h-100">
+                    <div class="card caja-card h-100">
+                        <div class="card-body p-4 d-flex flex-column">
+                            <div class="d-flex justify-content-between align-items-start">
+                                <span class="dep-icon">
+                                    {% with slug=bloque.departamento.slug|lower nombre=bloque.departamento.nombre|lower %}
+                                        {% if 'super' in slug or 'super' in nombre %}
+                                        <i class="bi bi-cart3"></i>
+                                        {% elif 'cafe' in slug or 'cafe' in nombre %}
+                                        <i class="bi bi-cup-hot"></i>
+                                        {% elif 'parque' in slug or 'parque' in nombre %}
+                                        <i class="bi bi-tree"></i>
+                                        {% else %}
+                                        <i class="bi bi-building"></i>
+                                        {% endif %}
+                                    {% endwith %}
+                                </span>
+                                <span class="badge bg-light text-secondary">
+                                    {{ bloque.total_cajas }} caja{{ bloque.total_cajas|pluralize:"s" }}
+                                </span>
+                            </div>
+
+                            <h3 class="fw-bold mt-3 mb-1">{{ bloque.departamento.nombre }}</h3>
+                            <p class="text-muted small mb-3">
+                                <span class="badge bg-light text-secondary">
+                                    <i class="bi bi-shop me-1"></i>{{ bloque.departamento.sucursal.codigo }} · {{ bloque.departamento.sucursal.nombre }}
+                                </span>
+                                Registra el cuadre diario de cada caja.
+                            </p>
+
+                            <div class="d-flex flex-wrap gap-2 mb-4">
+                                <span class="badge bg-success-subtle text-success-emphasis">
+                                    <i class="bi bi-check2-circle me-1"></i>{{ bloque.cierres_hoy }} cuadres hoy
+                                </span>
+                            </div>
+
+                            <div class="btn btn-outline-success w-100 mt-auto">
+                                Ver cajas <i class="bi bi-arrow-right ms-1"></i>
+                            </div>
+                        </div>
+                    </div>
+                </a>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+    {% endfor %}
+{% else %}
 <div class="row g-4">
     {% for bloque in departamentos %}
     <div class="col-12 col-md-6 col-xl-4">
-        <a href="{% url 'cuadre_caja:departamento_detalle' bloque.departamento.slug %}"
+        <a href="{% url 'cuadre_caja:departamento_detalle' bloque.departamento.sucursal_id bloque.departamento.slug %}"
             class="text-decoration-none text-reset d-block h-100">
             <div class="card caja-card h-100">
                 <div class="card-body p-4 d-flex flex-column">
@@ -59,7 +132,12 @@
                     </div>
 
                     <h3 class="fw-bold mt-3 mb-1">{{ bloque.departamento.nombre }}</h3>
-                    <p class="text-muted small mb-3">Registra el cuadre diario de cada caja.</p>
+                    <p class="text-muted small mb-3">
+                        <span class="badge bg-light text-secondary">
+                            <i class="bi bi-shop me-1"></i>{{ bloque.departamento.sucursal.codigo }} · {{ bloque.departamento.sucursal.nombre }}
+                        </span>
+                        Registra el cuadre diario de cada caja.
+                    </p>
 
                     <div class="d-flex flex-wrap gap-2 mb-4">
                         <span class="badge bg-success-subtle text-success-emphasis">
@@ -79,15 +157,20 @@
         <div class="card cc-card">
             <div class="card-body text-center py-5">
                 <i class="bi bi-inbox fs-1 text-muted"></i>
+                {% if sin_sucursal %}
+                <p class="mb-3 mt-2 text-muted">No tienes una sucursal asignada. Contacta al administrador para que te asigne una.</p>
+                {% else %}
                 <p class="mb-3 mt-2 text-muted">No hay departamentos configurados.</p>
                 {% if cuadre_es_supervisor %}
                 <a href="{% url 'cuadre_caja:departamento_crear' %}" class="btn btn-success">
                     <i class="bi bi-plus-lg me-1"></i> Registrar el primer departamento
                 </a>
                 {% endif %}
+                {% endif %}
             </div>
         </div>
     </div>
     {% endfor %}
 </div>
+{% endif %}
 {% endblock %}
