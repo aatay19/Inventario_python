@@ -125,6 +125,7 @@
             </div>
         </div>
     </div>
+    {% if not ocultar_totales_generales %}
     <div class="col-6 col-lg">
         <div class="card cc-card h-100">
             <div class="card-body">
@@ -159,6 +160,7 @@
             </div>
         </div>
     </div>
+    {% endif %}
 </div>
 
 <div class="card cc-card mb-4 border-start border-4 border-warning">
@@ -407,10 +409,12 @@
                         <th class="ps-3">Identificador</th>
                         <th>Sucursal</th>
                         <th class="text-end">Cierres</th>
+                        {% if not ocultar_totales_generales %}
                         <th class="text-end">Total Bs</th>
                         <th class="text-end">Total USD</th>
                         <th class="text-end">Total en Bs</th>
                         <th class="text-end pe-3">Total en $</th>
+                        {% endif %}
                     </tr>
                 </thead>
                 <tbody>
@@ -421,10 +425,12 @@
                         </td>
                         <td class="fw-semibold">{{ seccion.sucursal.nombre }}</td>
                         <td class="text-end">{{ seccion.cantidad }}</td>
+                        {% if not ocultar_totales_generales %}
                         <td class="text-end monto">{{ seccion.total_bs|floatformat:2 }}</td>
                         <td class="text-end monto">{{ seccion.total_usd|floatformat:2 }}</td>
                         <td class="text-end monto">{{ seccion.total_equivalente_bs|floatformat:2 }}</td>
                         <td class="text-end monto fw-semibold text-primary pe-3">{{ seccion.total_equivalente_usd|floatformat:2 }}</td>
+                        {% endif %}
                     </tr>
                     {% endfor %}
                 </tbody>
@@ -462,12 +468,14 @@
                         <span class="badge bg-light text-secondary border ms-2">
                             {{ grupo.cantidad }} cierre{{ grupo.cantidad|pluralize }}
                         </span>
+                        {% if not ocultar_totales_generales %}
                         <span class="ms-auto d-none d-md-flex gap-3 pe-2 small">
                             <span class="text-muted">Bs {{ grupo.total_bs|floatformat:2 }}</span>
                             <span class="text-muted">USD {{ grupo.total_usd|floatformat:2 }}</span>
                             <span class="fw-semibold">Total Bs {{ grupo.total_equivalente_bs|floatformat:2 }}</span>
                             <span class="fw-semibold">$ {{ grupo.total_equivalente_usd|floatformat:2 }}</span>
                         </span>
+                        {% endif %}
                     </button>
                 </h2>
                 <div id="depto-{{ grupo.departamento.id }}" class="accordion-collapse collapse {% if forloop.first %}show{% endif %}"
@@ -481,10 +489,12 @@
                                         <th>Caja</th>
                                         <th>Turno</th>
                                         <th class="text-end">Cierres</th>
+                                        {% if not ocultar_totales_generales %}
                                         <th class="text-end">Total Bs</th>
                                         <th class="text-end">Total USD</th>
                                         <th class="text-end">Total en Bs</th>
                                         <th class="text-end" title="Total en Bs entre la tasa del día">Total en $</th>
+                                        {% endif %}
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -500,10 +510,12 @@
                                             <span class="badge bg-light text-secondary border">{{ turno_item.turno }}</span>
                                         </td>
                                         <td class="text-end">{{ turno_item.cantidad }}</td>
+                                        {% if not ocultar_totales_generales %}
                                         <td class="text-end monto">{{ turno_item.total_bs|floatformat:2 }}</td>
                                         <td class="text-end monto">{{ turno_item.total_usd|floatformat:2 }}</td>
                                         <td class="text-end monto">{{ turno_item.total_equivalente_bs|floatformat:2 }}</td>
                                         <td class="text-end monto">{{ turno_item.total_equivalente_usd|floatformat:2 }}</td>
+                                        {% endif %}
                                     </tr>
                                     {% endfor %}
                                     <tr class="border-top">
@@ -511,10 +523,12 @@
                                             Subtotal {{ caja_item.caja.nombre }}
                                         </td>
                                         <td class="text-end small fw-semibold">{{ caja_item.cantidad }}</td>
+                                        {% if not ocultar_totales_generales %}
                                         <td class="text-end small fw-semibold monto">{{ caja_item.total_bs|floatformat:2 }}</td>
                                         <td class="text-end small fw-semibold monto">{{ caja_item.total_usd|floatformat:2 }}</td>
                                         <td class="text-end small fw-semibold monto">{{ caja_item.total_equivalente_bs|floatformat:2 }}</td>
                                         <td class="text-end small fw-semibold monto">{{ caja_item.total_equivalente_usd|floatformat:2 }}</td>
+                                        {% endif %}
                                     </tr>
                                     {% endfor %}
                                 </tbody>
@@ -529,10 +543,12 @@
                         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 bg-light rounded-3 px-3 py-2 mt-3">
                             <span class="fw-semibold">Total {{ grupo.departamento.sucursal.codigo }} · {{ grupo.departamento.nombre }}</span>
                             <span class="small text-muted">Cierres: <strong class="text-dark">{{ grupo.cantidad }}</strong></span>
+                            {% if not ocultar_totales_generales %}
                             <span class="small text-muted">Bs <strong class="text-dark">{{ grupo.total_bs|floatformat:2 }}</strong></span>
                             <span class="small text-muted">USD <strong class="text-dark">{{ grupo.total_usd|floatformat:2 }}</strong></span>
                             <span class="small text-muted">Total en Bs <strong class="text-dark">{{ grupo.total_equivalente_bs|floatformat:2 }}</strong></span>
                             <span class="small text-muted">Total en $ <strong class="text-dark">{{ grupo.total_equivalente_usd|floatformat:2 }}</strong></span>
+                            {% endif %}
                         </div>
                     </div>
                 </div>
@@ -543,10 +559,12 @@
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 border-top mt-3 pt-3 fw-bold">
             <span>Total general</span>
             <span class="small">Cierres: {{ total_general.cantidad }}</span>
+            {% if not ocultar_totales_generales %}
             <span class="small">Bs {{ total_general.total_bs|floatformat:2 }}</span>
             <span class="small">USD {{ total_general.total_usd|floatformat:2 }}</span>
             <span class="small">Total en Bs {{ total_general.total_equivalente_bs|floatformat:2 }}</span>
             <span class="small">Total en $ {{ total_general.total_equivalente_usd|floatformat:2 }}</span>
+            {% endif %}
         </div>
     </div>
 </div>
@@ -573,10 +591,12 @@
                     <tr>
                         <th>Turno</th>
                         <th class="text-end">Cierres</th>
+                        {% if not ocultar_totales_generales %}
                         <th class="text-end">Total Bs</th>
                         <th class="text-end">Total USD</th>
                         <th class="text-end">Total en Bs</th>
                         <th class="text-end" title="Total en Bs entre la tasa del día">Total en $</th>
+                        {% endif %}
                     </tr>
                 </thead>
                 <tbody>
@@ -584,10 +604,12 @@
                     <tr>
                         <td><span class="badge bg-light text-secondary border">{{ item.turno }}</span></td>
                         <td class="text-end">{{ item.cantidad }}</td>
+                        {% if not ocultar_totales_generales %}
                         <td class="text-end monto">{{ item.total_bs|floatformat:2 }}</td>
                         <td class="text-end monto">{{ item.total_usd|floatformat:2 }}</td>
                         <td class="text-end monto">{{ item.total_equivalente_bs|floatformat:2 }}</td>
                         <td class="text-end monto">{{ item.total_equivalente_usd|floatformat:2 }}</td>
+                        {% endif %}
                     </tr>
                     {% endfor %}
                 </tbody>
@@ -696,6 +718,8 @@
             return Number(numero || 0).toFixed(2);
         }
 
+        const ocultarTotales = {{ ocultar_totales_generales|yesno:"true,false" }};
+
         function renderizar(datos) {
             const cerradas = datos.cerradas || {};
             const abiertas = datos.abiertas || datos.borradores || {};
@@ -713,9 +737,10 @@
                         '<div class="border border-info rounded-3 p-3 h-100 bg-info-subtle">' +
                             '<div class="stat-label mb-1">Cajas con sesión en curso</div>' +
                             '<div class="stat-valor">' + (abiertas.cantidad || 0) + '</div>' +
-                            '<div class="small text-muted">Bs ' + fmt(abiertas.bs) + ' · USD ' + fmt(abiertas.usd) + '</div>' +
+                            (ocultarTotales ? '' : '<div class="small text-muted">Bs ' + fmt(abiertas.bs) + ' · USD ' + fmt(abiertas.usd) + '</div>') +
                         '</div>' +
                     '</div>' +
+                    (ocultarTotales ? '' :
                     '<div class="col-12 col-md-4">' +
                         '<div class="border border-success border-2 rounded-3 p-3 h-100 bg-success-subtle">' +
                             '<div class="stat-label mb-1">Dinero total (Bs)</div>' +
@@ -723,7 +748,7 @@
                             '<div class="small text-muted">Cerradas Bs ' + fmt(cerradas.equiv) +
                                 ' + en curso Bs ' + fmt(abiertas.equiv) + '</div>' +
                         '</div>' +
-                    '</div>' +
+                    '</div>') +
                 '</div>';
 
             if (datos.cajas && datos.cajas.length) {
@@ -732,8 +757,7 @@
                     '<table class="table table-sm align-middle mb-0">' +
                     '<thead><tr>' +
                     '<th>Sucursal</th><th>Departamento</th><th>Caja</th><th>Turno</th><th>Estado</th>' +
-                    '<th class="text-end">Bs</th><th class="text-end">USD</th>' +
-                    '<th class="text-end">Total en Bs</th>' +
+                    (ocultarTotales ? '' : '<th class="text-end">Bs</th><th class="text-end">USD</th><th class="text-end">Total en Bs</th>') +
                     '</tr></thead><tbody>';
                 datos.cajas.forEach(function (fila) {
                     const cerrada = fila.estado === 'cerrada';
@@ -747,9 +771,10 @@
                             ? '<span class="badge bg-success-subtle text-success-emphasis">Cerrada</span>'
                             : '<span class="badge bg-info-subtle text-info-emphasis">En curso</span>') +
                         '</td>' +
-                        '<td class="text-end monto">' + fmt(fila.bs) + '</td>' +
-                        '<td class="text-end monto">' + fmt(fila.usd) + '</td>' +
-                        '<td class="text-end monto fw-semibold">' + fmt(fila.equiv) + '</td>' +
+                        (ocultarTotales ? '' :
+                            '<td class="text-end monto">' + fmt(fila.bs) + '</td>' +
+                            '<td class="text-end monto">' + fmt(fila.usd) + '</td>' +
+                            '<td class="text-end monto fw-semibold">' + fmt(fila.equiv) + '</td>') +
                         '</tr>';
                 });
                 html += '</tbody></table></div>';

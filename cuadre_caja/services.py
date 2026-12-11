@@ -37,7 +37,11 @@ from .models import (
     TipoAjusteChoices,
     TipoSalidaChoices,
 )
-from .permissions import es_supervisor_o_superior, tiene_facultades_admin
+from .permissions import (
+    es_admin_o_soporte_estricto,
+    es_supervisor_o_superior,
+    tiene_facultades_admin,
+)
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Excepciones de dominio
@@ -375,7 +379,7 @@ def registrar_movimiento_sesion(
                 usuario,
                 _confirmaciones_transacciones(cierre),
                 conservar_confirmado_por=not puede_editar_confirmado_por,
-                restaurar_confirmado_banco=not _es_admin_o_soporte(usuario),
+                restaurar_confirmado_banco=not es_admin_o_soporte_estricto(usuario),
             )
         if movimientos is not None:
             # El estado del banco solo lo cambia la revisión de banco, así que
@@ -686,7 +690,7 @@ def cerrar_sesion_caja(
                     transaccion.metodo_pago,
                     *confirmaciones_tx.get(clave, ("", "")),
                 )
-                if not es_admin:
+                if not es_admin_o_soporte_estricto(usuario):
                     transaccion.confirmado_banco = banco_previo
                 if preservar_confirmado_por or (
                     transacciones_confirmado_por_habilitadas is not None

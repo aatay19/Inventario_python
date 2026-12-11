@@ -81,6 +81,7 @@ from .models import (
 from .permissions import (
     cierre_detalle_required,
     cuadre_caja_required,
+    es_admin_o_soporte_estricto,
     es_supervisor_o_superior,
     filtrar_por_sucursal,
     historial_required,
@@ -2153,7 +2154,7 @@ def cerrar_caja(request, caja_id, turno=None):
             instance=sesion or CierreCaja(),
             form_kwargs={
                 "puede_editar_notas_banco": es_supervisor_o_superior(request.user),
-                "puede_confirmar_banco": _es_admin_o_soporte(request.user),
+                "puede_confirmar_banco": es_admin_o_soporte_estricto(request.user),
             },
         )
         imagenes_formset = ImagenCierreFormSet(
@@ -2334,7 +2335,7 @@ def cerrar_caja(request, caja_id, turno=None):
                         },
                         prefix=f"transacciones-{global_index}",
                         puede_editar_notas_banco=es_supervisor_o_superior(request.user),
-                        puede_confirmar_banco=_es_admin_o_soporte(request.user),
+                        puede_confirmar_banco=es_admin_o_soporte_estricto(request.user),
                     )
                 )
                 global_index += 1
@@ -2370,7 +2371,7 @@ def cerrar_caja(request, caja_id, turno=None):
                         },
                         prefix=f"transacciones-{global_index}",
                         puede_editar_notas_banco=es_supervisor_o_superior(request.user),
-                        puede_confirmar_banco=_es_admin_o_soporte(request.user),
+                        puede_confirmar_banco=es_admin_o_soporte_estricto(request.user),
                     )
                 )
                 global_index += 1
@@ -2430,7 +2431,7 @@ def cerrar_caja(request, caja_id, turno=None):
 
     rol = getattr(getattr(request.user, "perfilusuario", None), "rol", "") or ""
     puede_editar_notas_pago_movil = es_supervisor_o_superior(request.user)
-    puede_confirmar_banco = _es_admin_o_soporte(request.user)
+    puede_confirmar_banco = es_admin_o_soporte_estricto(request.user)
     puede_eliminar_transacciones = request.user.is_superuser or rol.lower() in {
         "supervisor_cuadre_caja",
         "supervisor_caja",
@@ -3840,6 +3841,9 @@ def reportes(request):
             "total_cierres": len(cierres),
             "conteo_metodos": conteo_metodos,
             "conteo_bancos": conteo_bancos,
+            "ocultar_totales_generales": not puede_ver_totales_generales_historial(
+                request.user
+            ),
         },
     )
 

@@ -2652,10 +2652,6 @@
             if (!selectSup) return;
             const fila = selectSup.closest('tr');
             if (!fila) return;
-            const selectConf = fila.querySelector('select[name$="-confirmado_banco"]');
-            if (selectConf) {
-                selectConf.value = String(selectSup.value || '').trim() ? 'SI' : 'NO';
-            }
             if (confirmadoPorRequiereClave && puedeEditarConfirmadoPor) {
                 fila.dataset.confirmadoPendienteEnvio = '1';
                 lineasConfirmadoDesbloqueadas.delete(claveFilaConfirmacion(fila));

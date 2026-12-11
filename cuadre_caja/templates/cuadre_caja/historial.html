@@ -171,7 +171,9 @@
                                 <th class="text-end">Total Bs</th>
                                 <th class="text-end">Total USD</th>
                                 <th class="text-end">Total en Bs</th>
+                                {% if not ocultar_totales_generales %}
                                 <th class="text-end">Total en USD</th>
+                                {% endif %}
                                 <th class="text-end pe-3"></th>
                             </tr>
                         </thead>
@@ -209,9 +211,11 @@
                                 <td class="text-end monto">{{ cierre.total_bs|floatformat:2 }}</td>
                                 <td class="text-end monto">{{ cierre.total_usd|floatformat:2 }}</td>
                                 <td class="text-end monto">{{ cierre.total_equivalente_bs|floatformat:2 }}</td>
+                                {% if not ocultar_totales_generales %}
                                 <td class="text-end monto fw-semibold text-primary" title="Total en Bs entre la tasa del día">
                                     {{ cierre.total_equivalente_usd|floatformat:2 }}
                                 </td>
+                                {% endif %}
                                 <td class="text-end pe-3">
                                     <div class="d-inline-flex gap-1">
                                         {% if puede_revisar_banco %}

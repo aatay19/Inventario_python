@@ -55,6 +55,17 @@ def ver_todas_sucursales(user):
     )
 
 
+def es_admin_o_soporte_estricto(user):
+    """Solo admin, soporte y superusuario (excluye supervisores en todas las sucursales)."""
+    if not user.is_authenticated:
+        return False
+    if user.is_superuser:
+        return True
+    perfil = getattr(user, 'perfilusuario', None)
+    rol = (getattr(perfil, 'rol', '') or '').lower()
+    return rol in {'admin', 'soporte'}
+
+
 def tiene_facultades_admin(user):
     """Admin, soporte y supervisores en «Todas las sucursales».
 

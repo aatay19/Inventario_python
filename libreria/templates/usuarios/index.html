@@ -51,27 +51,33 @@
                             <td>{{ usuario.cedula|default:"-" }}</td>
                             <td>
                                 {% if usuario.rol == 'admin' %}
-                                    <span class="badge bg-danger">Administrador</span>
-                                {% elif usuario.rol == 'supervisor_inventario' %}
-                                    <span class="badge bg-primary">Supervisor de Inventario</span>
-                                {% elif usuario.rol == 'parque_cuadre' %}
-                                    <span class="badge" style="background-color: #7c3aed; color: #fff;">Parque y Cuadre de Caja</span>
-                                {% elif usuario.rol in 'supervisor_caja,supervisor_cuadre_caja' %}
-                                    <span class="badge" style="background-color: #0f766e; color: #fff;">Supervisor de Caja</span>
+                                    <span class="badge bg-danger">{{ usuario.get_rol_display }}</span>
                                 {% elif usuario.rol == 'soporte' %}
-                                    <span class="badge" style="background-color: #6f42c1; color: #fff;">Soporte</span>
+                                    <span class="badge" style="background-color: #6f42c1; color: #fff;">{{ usuario.get_rol_display }}</span>
+                                {% elif usuario.rol == 'supervisor_inventario' %}
+                                    <span class="badge bg-primary">{{ usuario.get_rol_display }}</span>
                                 {% elif usuario.rol == 'inventario' %}
-                                    <span class="badge bg-info text-dark">Inventario</span>
-                                {% elif usuario.rol == 'parque' %}
-                                    <span class="badge bg-success">Parque</span>
+                                    <span class="badge bg-info text-dark">{{ usuario.get_rol_display }}</span>
                                 {% elif usuario.rol == 'almacenista' %}
-                                    <span class="badge bg-warning text-dark">Almacenista</span>
-                                {% elif usuario.rol == 'control_nino' %}
-                                    <span class="badge" style="background-color: #4f46e5; color: #fff;">Control Niño</span>
+                                    <span class="badge bg-warning text-dark">{{ usuario.get_rol_display }}</span>
+                                {% elif usuario.rol == 'supervisor_caja' %}
+                                    <span class="badge" style="background-color: #0f766e; color: #fff;">{{ usuario.get_rol_display }}</span>
+                                {% elif usuario.rol == 'supervisor_cuadre_caja' %}
+                                    <span class="badge" style="background-color: #115e59; color: #fff;">{{ usuario.get_rol_display }}</span>
                                 {% elif usuario.rol == 'cuadre_caja' %}
-                                    <span class="badge" style="background-color: #0f766e; color: #fff;">Cuadre de Caja</span>
+                                    <span class="badge" style="background-color: #0d9488; color: #fff;">{{ usuario.get_rol_display }}</span>
+                                {% elif usuario.rol == 'parque' %}
+                                    <span class="badge bg-success">{{ usuario.get_rol_display }}</span>
+                                {% elif usuario.rol == 'parque_cuadre' %}
+                                    <span class="badge" style="background-color: #7c3aed; color: #fff;">{{ usuario.get_rol_display }}</span>
+                                {% elif usuario.rol == 'control_nino' %}
+                                    <span class="badge" style="background-color: #4f46e5; color: #fff;">{{ usuario.get_rol_display }}</span>
+                                {% elif usuario.rol == 'historial_abonos' %}
+                                    <span class="badge" style="background-color: #d97706; color: #fff;">{{ usuario.get_rol_display }}</span>
+                                {% elif usuario.rol == 'abonos_estadisticas_nino' %}
+                                    <span class="badge" style="background-color: #db2777; color: #fff;">{{ usuario.get_rol_display }}</span>
                                 {% else %}
-                                    <span class="badge bg-secondary">Sin rol</span>
+                                    <span class="badge bg-secondary">{{ usuario.get_rol_display|default:"Sin rol" }}</span>
                                 {% endif %}
                             </td>
                             <td>
