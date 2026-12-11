@@ -14,14 +14,15 @@ from cuadre_caja.models import Sucursal
 def usuarios_index(request):
     q = request.GET.get('q', '').strip()
     page_size = 10
-    qs = PerfilUsuario.objects.select_related('user').all()
+    qs = PerfilUsuario.objects.select_related('user', 'sucursal').all()
     if q:
         qs = qs.filter(
             Q(user__first_name__icontains=q) |
             Q(user__last_name__icontains=q) |
             Q(user__username__icontains=q) |
             Q(direccion__icontains=q) |
-            Q(telefono__icontains=q)
+            Q(telefono__icontains=q) |
+            Q(sucursal__nombre__icontains=q)
         )
     paginator = Paginator(qs.order_by('user__first_name'), page_size)
     page_number = request.GET.get('page')

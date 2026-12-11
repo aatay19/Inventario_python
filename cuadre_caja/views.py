@@ -30,6 +30,7 @@ from .forms import (
     CierreHistorialFiltroForm,
     DepartamentoForm,
     EgresoCierreAjusteFormSet,
+    EgresoGeneralEditarForm,
     EgresoGeneralForm,
     EgresoFiltroForm,
     EgresoCierreForm,
@@ -50,6 +51,8 @@ from .services import (
     abrir_o_obtener_sesion,
     aplicar_ajuste_cierre,
     cerrar_sesion_caja,
+    clave_confirmacion_egreso,
+    clave_confirmacion_transaccion,
     marcar_cuadre,
     registrar_egreso_general,
     registrar_movimiento_sesion,
@@ -68,6 +71,7 @@ from .models import (
     MetodoPagoChoices,
     EgresoCierre,
     CierreTransaccion,
+    ModificacionEgresoGeneral,
     NovedadCierre,
     Sucursal,
     TipoAjusteChoices,
@@ -80,11 +84,16 @@ from .permissions import (
     es_supervisor_o_superior,
     filtrar_por_sucursal,
     historial_required,
+    puede_acceder_todas_sucursales,
     puede_operar_caja,
+    puede_revisar_banco_historial,
+    puede_ver_totales_generales_historial,
+    requiere_clave_confirmado_por,
     supervisor_required,
     sucursal_activa,
     sucursal_de_usuario,
     sucursales_visibles,
+    tiene_facultades_admin,
     ver_todas_sucursales,
 )
 from .middleware import SESION_SUCURSAL
@@ -106,6 +115,9 @@ TIPOS_MOVIMIENTO = [
 
 logger = logging.getLogger(__name__)
 
+# Clave de sesión que habilita la selección de «Confirmado por» en el cuadre.
+CLAVE_CONFIRMADO_POR_SESION = "cuadre_confirmado_por_desbloqueado"
+
 # Campos que envía cada fila del formset de transacciones. Se usan para
 # reconocer y renumerar las filas del POST antes de validarlas.
 CAMPOS_TRANSACCION = (
@@ -116,6 +128,7 @@ CAMPOS_TRANSACCION = (
     "notas",
     "confirmado_banco",
     "confirmado_por",
+    "confirmado_por_habilitado",
     "DELETE",
 )
 _RE_CLAVE_TRANSACCION = re.compile(
@@ -441,7 +454,7 @@ def index(request):
 @cuadre_caja_required
 def seleccionar_sucursal(request):
     """Selector de sede (estilo hub) antes de entrar al menú del cuadre."""
-    if not ver_todas_sucursales(request.user):
+    if not puede_acceder_todas_sucursales(request.user):
         # Los usuarios normales ya están atados a una sucursal.
         return redirect("cuadre_caja:index")
 
@@ -475,6 +488,7 @@ def seleccionar_sucursal(request):
         {
             "sucursales": sucursales,
             "sucursal_actual": sucursal_activa(request.user),
+            "ver_todas": ver_todas_sucursales(request.user),
         },
     )
 
@@ -612,9 +626,83 @@ def _transacciones_desde_post(post):
                 "monto": monto if monto > 0 else Decimal("0.00"),
                 "ref": ref,
                 "notas": notas,
+                "confirmado_banco": str(post.get(f"{prefix}-confirmado_banco") or ""),
+                "confirmado_por": str(post.get(f"{prefix}-confirmado_por") or "")[:100],
+                "confirmado_por_habilitado": post.get(
+                    f"{prefix}-confirmado_por_habilitado"
+                ),
             }
         )
     return filas
+
+
+def _valor_habilitado_linea(valor) -> bool:
+    """True solo cuando la fila trae la marca explícita de desbloqueo."""
+    return str(valor if valor is not None else "0").strip().lower() not in {
+        "", "0", "false", "no", "off",
+    }
+
+
+def _claves_confirmado_por_habilitadas(post):
+    """Claves de las líneas cuyo «Confirmado por» se desbloqueó por línea.
+
+    El POST de cierre reemplaza todas las filas, así que cada fila envía una
+    marca ``confirmado_por_habilitado``. Solo las filas marcadas pueden cambiar
+    el nombre; el resto conserva el valor guardado.
+    """
+    transacciones = set()
+    egresos = set()
+
+    try:
+        total_transacciones = int(post.get("transacciones-TOTAL_FORMS", "0") or 0)
+    except (TypeError, ValueError):
+        total_transacciones = 0
+    for indice in range(max(total_transacciones, 0)):
+        prefijo = f"transacciones-{indice}"
+        if post.get(f"{prefijo}-DELETE"):
+            continue
+        if not _valor_habilitado_linea(
+            post.get(f"{prefijo}-confirmado_por_habilitado")
+        ):
+            continue
+        transacciones.add(
+            clave_confirmacion_transaccion(
+                str(post.get(f"{prefijo}-metodo_pago") or "").strip()[:20],
+                str(post.get(f"{prefijo}-banco") or "")[:100],
+                _decimal(post.get(f"{prefijo}-monto"), limite=MAX_DECIMAL_14),
+                str(post.get(f"{prefijo}-ref") or "")[:100],
+            )
+        )
+
+    try:
+        total_egresos = int(post.get("egresos-TOTAL_FORMS", "0") or 0)
+    except (TypeError, ValueError):
+        total_egresos = 0
+    for indice in range(max(total_egresos, 0)):
+        prefijo = f"egresos-{indice}"
+        if post.get(f"{prefijo}-DELETE"):
+            continue
+        if not _valor_habilitado_linea(
+            post.get(f"{prefijo}-confirmado_por_habilitado")
+        ):
+            continue
+        tipo = str(post.get(f"{prefijo}-tipo") or TipoSalidaChoices.EGRESO)[:12]
+        if tipo not in {valor for valor, _ in TipoSalidaChoices.choices}:
+            tipo = TipoSalidaChoices.EGRESO
+        moneda = str(post.get(f"{prefijo}-moneda") or MONEDA_BS).upper()
+        if moneda not in {MONEDA_BS, MONEDA_USD}:
+            moneda = MONEDA_BS
+        egresos.add(
+            clave_confirmacion_egreso(
+                tipo,
+                str(post.get(f"{prefijo}-banco") or "")[:100],
+                moneda,
+                _decimal(post.get(f"{prefijo}-monto"), limite=MAX_DECIMAL_14),
+                str(post.get(f"{prefijo}-referencia") or "")[:100],
+            )
+        )
+
+    return transacciones, egresos
 
 
 def _guardar_sesion_desde_post(caja, hoy, turno, request, payload_post):
@@ -654,6 +742,13 @@ def _guardar_sesion_desde_post(caja, hoy, turno, request, payload_post):
                 _transacciones_desde_post(payload_post)
                 if "transacciones-TOTAL_FORMS" in payload_post
                 else None
+            ),
+            puede_editar_confirmado_por=(
+                es_supervisor_o_superior(request.user)
+                and not (
+                    requiere_clave_confirmado_por(request.user)
+                    and not _confirmado_por_desbloqueado(request)
+                )
             ),
         )
         return cierre.revision
@@ -754,7 +849,7 @@ def _fila_egreso_tiene_datos(form):
 # serializar en JSON: el navegador no permite restaurar un archivo ya elegido).
 CAMPOS_MOVIMIENTO_BORRADOR = (
     "tipo", "moneda", "cedula", "telefono", "banco", "monto", "referencia",
-    "motivo", "confirmado_por",
+    "motivo", "confirmado_por", "confirmado_por_habilitado",
 )
 LONGITUDES_MOVIMIENTO_BORRADOR = {
     "tipo": 12,
@@ -765,6 +860,7 @@ LONGITUDES_MOVIMIENTO_BORRADOR = {
     "referencia": 100,
     "motivo": 200,
     "confirmado_por": 100,
+    "confirmado_por_habilitado": 5,
 }
 
 
@@ -1113,6 +1209,13 @@ def _rol_usuario(user):
 def _ocultar_totales_para(user):
     """Solo el rol Cuadre de Caja (sin ser admin ni superuser) no ve totales."""
     return not getattr(user, "is_superuser", False) and _rol_usuario(user).lower() == "cuadre_caja"
+
+
+def _confirmado_por_desbloqueado(request):
+    """True si la supervisora ya validó su clave en esta sesión."""
+    if not requiere_clave_confirmado_por(request.user):
+        return True
+    return bool(request.session.get(CLAVE_CONFIRMADO_POR_SESION))
 
 
 def _serializar_transacciones(cierre):
@@ -1531,6 +1634,13 @@ def sesion_guardar(request, caja_id, turno):
             else None,
             transacciones=transacciones,
             revision_cliente=revision_cliente,
+            puede_editar_confirmado_por=(
+                es_supervisor_o_superior(request.user)
+                and not (
+                    requiere_clave_confirmado_por(request.user)
+                    and not _confirmado_por_desbloqueado(request)
+                )
+            ),
         )
     except ConflictoRevisionError as exc:
         actual = (
@@ -1702,7 +1812,9 @@ def egresos(request):
         )
 
     registros = filtrar_por_sucursal(
-        EgresoGeneral.objects.select_related("usuario", "sucursal"),
+        EgresoGeneral.objects.select_related("usuario", "sucursal").prefetch_related(
+            "modificaciones"
+        ),
         request.user,
         campo="sucursal",
     )
@@ -1784,6 +1896,122 @@ def egresos(request):
             "resumen_sucursales": resumen_sucursales,
             "total_registros": paginator.count,
             "puede_confirmar_banco": _es_admin_o_soporte(request.user),
+            "puede_editar_todos": _es_admin_o_soporte(request.user),
+        },
+    )
+
+
+CAMPOS_AUDITORIA_EGRESO = (
+    ("sucursal", "Sucursal"),
+    ("tipo", "Tipo"),
+    ("cedula", "Cédula"),
+    ("telefono", "Teléfono"),
+    ("banco", "Banco"),
+    ("moneda", "Moneda"),
+    ("monto", "Monto"),
+    ("tasa_dia", "Tasa del día"),
+    ("referencia", "Referencia"),
+    ("motivo", "Motivo"),
+    ("imagen", "Imagen"),
+)
+
+
+def _puede_editar_egreso(user, egreso):
+    """Admin/soporte editan cualquiera; el resto solo sus propios registros."""
+    if _es_admin_o_soporte(user):
+        return True
+    return bool(user.is_authenticated and egreso.usuario_id == user.id)
+
+
+def _mostrar_valor_egreso(campo, valor):
+    if campo == "imagen":
+        return "Con imagen" if valor else "Sin imagen"
+    if valor is None or valor == "":
+        return "—"
+    if campo == "sucursal":
+        return str(valor)
+    if campo == "tipo":
+        return dict(TipoSalidaChoices.choices).get(valor, valor)
+    if campo == "moneda":
+        return "Bolívares" if valor == MONEDA_BS else "Dólares"
+    if campo in {"monto", "tasa_dia"}:
+        return f"{valor:.2f}"
+    return str(valor)
+
+
+def _detalle_cambios_egreso(valores_previos, egreso, campos_cambiados):
+    """Resume en texto los campos que cambiaron para la auditoría."""
+    etiquetas = dict(CAMPOS_AUDITORIA_EGRESO)
+    lineas = []
+    for campo in campos_cambiados:
+        if campo not in etiquetas:
+            continue
+        lineas.append(
+            f"{etiquetas[campo]}: "
+            f"{_mostrar_valor_egreso(campo, valores_previos.get(campo))} → "
+            f"{_mostrar_valor_egreso(campo, getattr(egreso, campo))}"
+        )
+    return "\n".join(lineas)
+
+
+@cuadre_caja_required
+def egreso_editar(request, egreso_id):
+    """Edita un egreso independiente y registra el motivo de la modificación."""
+    egreso = get_object_or_404(
+        filtrar_por_sucursal(
+            EgresoGeneral.objects.select_related("usuario", "sucursal"),
+            request.user,
+            campo="sucursal",
+        ),
+        pk=egreso_id,
+    )
+
+    if not _puede_editar_egreso(request.user, egreso):
+        messages.error(request, "No tienes permiso para modificar este egreso.")
+        return redirect("cuadre_caja:egresos")
+
+    sucursales = sucursales_visibles(request.user)
+    sucursal_fija = None if ver_todas_sucursales(request.user) else egreso.sucursal
+
+    if request.method == "POST":
+        anteriores = {
+            campo: getattr(egreso, campo) for campo, _ in CAMPOS_AUDITORIA_EGRESO
+        }
+        form = EgresoGeneralEditarForm(
+            request.POST,
+            request.FILES,
+            instance=egreso,
+            sucursales=sucursales,
+            sucursal_fija=sucursal_fija,
+        )
+        if form.is_valid():
+            with transaction.atomic():
+                egreso = form.save()
+                ModificacionEgresoGeneral.objects.create(
+                    egreso=egreso,
+                    usuario=request.user,
+                    motivo=form.cleaned_data["motivo_modificacion"],
+                    detalle=_detalle_cambios_egreso(
+                        anteriores, egreso, form.changed_data
+                    ),
+                )
+            messages.success(request, "Egreso modificado correctamente.")
+            return redirect("cuadre_caja:egresos")
+        messages.error(request, "Revisa los datos de la modificación.")
+    else:
+        form = EgresoGeneralEditarForm(
+            instance=egreso,
+            sucursales=sucursales,
+            sucursal_fija=sucursal_fija,
+        )
+
+    return render(
+        request,
+        "cuadre_caja/egreso_editar.html",
+        {
+            "form": form,
+            "egreso": egreso,
+            "modificaciones": egreso.modificaciones.select_related("usuario"),
         },
     )
 
@@ -1815,6 +2043,33 @@ def egreso_confirmar_banco(request, egreso_id):
     return JsonResponse(
         {"ok": True, "id": egreso.id, "confirmado": egreso.confirmado_banco}
     )
+
+
+@supervisor_required
+@require_POST
+def desbloquear_confirmado_por(request, caja_id):
+    """Valida la contraseña y habilita la selección de «Confirmado por»."""
+    caja = get_object_or_404(
+        Caja.objects.select_related("departamento", "sucursal"),
+        pk=caja_id,
+        activo=True,
+    )
+    if not puede_operar_caja(request.user, caja):
+        return JsonResponse(
+            {"ok": False, "error": "No tienes acceso a esta sucursal."},
+            status=403,
+        )
+    clave = request.POST.get("clave") or ""
+    if not clave.strip():
+        return JsonResponse(
+            {"ok": False, "error": "Ingresa tu contraseña."}, status=400
+        )
+    if not request.user.check_password(clave):
+        return JsonResponse(
+            {"ok": False, "error": "Contraseña incorrecta."}, status=400
+        )
+    request.session[CLAVE_CONFIRMADO_POR_SESION] = True
+    return JsonResponse({"ok": True})
 
 
 @cuadre_caja_required
@@ -1867,6 +2122,13 @@ def cerrar_caja(request, caja_id, turno=None):
     sesion_actualizada = True
     novedades_iniciales = []
     movimientos_iniciales = []
+
+    puede_editar_confirmado_por = es_supervisor_o_superior(request.user)
+    confirmado_por_requiere_clave = requiere_clave_confirmado_por(request.user)
+    confirmado_por_bloqueado = (
+        confirmado_por_requiere_clave
+        and not _confirmado_por_desbloqueado(request)
+    )
 
     if request.method == "POST":
         # Las filas del formset se renumeran antes de validar para que ninguna
@@ -1921,6 +2183,18 @@ def cerrar_caja(request, caja_id, turno=None):
                         "cuadre_caja:cierre_detalle", cierre_id=sesion.id
                     )
             try:
+                transacciones_habilitadas = None
+                egresos_habilitadas = None
+                if puede_editar_confirmado_por and confirmado_por_requiere_clave:
+                    if _confirmado_por_desbloqueado(request):
+                        (
+                            transacciones_habilitadas,
+                            egresos_habilitadas,
+                        ) = _claves_confirmado_por_habilitadas(datos_post)
+                    else:
+                        transacciones_habilitadas = set()
+                        egresos_habilitadas = set()
+
                 cierre = cerrar_sesion_caja(
                     cierre_id=sesion.id,
                     usuario=request.user,
@@ -1929,6 +2203,12 @@ def cerrar_caja(request, caja_id, turno=None):
                     transacciones_formset=transacciones_formset,
                     imagenes_formset=imagenes_formset,
                     novedades_iniciales=novedades_iniciales,
+                    puede_editar_confirmado_por=(
+                        puede_editar_confirmado_por
+                        and not confirmado_por_bloqueado
+                    ),
+                    transacciones_confirmado_por_habilitadas=transacciones_habilitadas,
+                    egresos_confirmado_por_habilitadas=egresos_habilitadas,
                 )
 
                 messages.success(
@@ -2151,7 +2431,6 @@ def cerrar_caja(request, caja_id, turno=None):
     rol = getattr(getattr(request.user, "perfilusuario", None), "rol", "") or ""
     puede_editar_notas_pago_movil = es_supervisor_o_superior(request.user)
     puede_confirmar_banco = _es_admin_o_soporte(request.user)
-    puede_editar_confirmado_por = es_supervisor_o_superior(request.user)
     puede_eliminar_transacciones = request.user.is_superuser or rol.lower() in {
         "supervisor_cuadre_caja",
         "supervisor_caja",
@@ -2190,6 +2469,8 @@ def cerrar_caja(request, caja_id, turno=None):
             "puede_editar_notas_pago_movil": puede_editar_notas_pago_movil,
             "puede_confirmar_banco": puede_confirmar_banco,
             "puede_editar_confirmado_por": puede_editar_confirmado_por,
+            "confirmado_por_bloqueado": confirmado_por_bloqueado,
+            "confirmado_por_requiere_clave": confirmado_por_requiere_clave,
             "novedades_iniciales": novedades_iniciales,
             "metodos_etiquetas": {
                 valor: etiqueta for valor, etiqueta in MetodoPagoChoices.choices
@@ -2916,6 +3197,10 @@ def historial(request):
             "totales": totales,
             "total_registros": cierres.count(),
             "total_dias": paginator.count,
+            "ocultar_totales_generales": not puede_ver_totales_generales_historial(
+                request.user
+            ),
+            "puede_revisar_banco": puede_revisar_banco_historial(request.user),
             "pagos_movil_no_confirmados": pagos_movil_no_confirmados,
             "cierres_banco_confirmado": cierres_banco_confirmado,
             "cierres_ajuste": cierres_pagina,
@@ -3120,9 +3405,8 @@ def revision_pago_movil(request, cierre_id):
 
 
 def _es_admin_o_soporte(user):
-    """Solo administradores y soporte pueden confirmar pagos con el banco."""
-    rol = getattr(getattr(user, "perfilusuario", None), "rol", "") or ""
-    return bool(user.is_superuser) or rol.lower() in {"admin", "soporte"}
+    """Admin, soporte y supervisores en «Todas las sucursales»."""
+    return tiene_facultades_admin(user)
 
 
 @supervisor_required

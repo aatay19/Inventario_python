@@ -837,6 +837,36 @@ class EgresoGeneralForm(forms.ModelForm):
         return ref
 
 
+class EgresoGeneralEditarForm(EgresoGeneralForm):
+    """Edición de un egreso independiente con motivo de modificación."""
+
+    motivo_modificacion = forms.CharField(
+        label="Motivo de la modificación",
+        max_length=300,
+        required=True,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control",
+                "placeholder": "Explica por qué se modifica este registro",
+                "autofocus": True,
+            }
+        ),
+        help_text="Queda registrado en el historial de modificaciones del egreso.",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # En la edición no se permite dejar en blanco datos esenciales.
+        for campo in ("sucursal", "tipo", "moneda", "monto", "motivo"):
+            self.fields[campo].required = True
+
+    def clean_motivo_modificacion(self):
+        motivo = (self.cleaned_data.get("motivo_modificacion") or "").strip()
+        if not motivo:
+            raise forms.ValidationError("Indica el motivo de la modificación.")
+        return motivo
+
+
 CONFIRMADO_TRANSACCION_CHOICES = [
     ("NO", "No"),
     ("SI", "Sí"),

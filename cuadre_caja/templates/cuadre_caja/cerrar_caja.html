@@ -188,6 +188,41 @@
     <div class="small mb-0 flex-grow-1" id="texto-sesion-cerrada"></div>
 </div>
 
+{% if confirmado_por_requiere_clave %}
+<div class="modal fade" id="modal-clave-confirmado-por" tabindex="-1"
+    aria-labelledby="titulo-modal-clave-confirmado-por" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="titulo-modal-clave-confirmado-por">
+                    <i class="bi bi-shield-lock me-1"></i> Habilitar «Confirmado por»
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted mb-3">
+                    Ingresa tu contraseña de inicio de sesión para habilitar la
+                    selección de quién confirmó <strong>solo en esta línea</strong>.
+                </p>
+                <label class="form-label small mb-1" for="clave-confirmado-por">Contraseña</label>
+                <input type="password" class="form-control" id="clave-confirmado-por"
+                    autocomplete="current-password">
+                <div class="small text-danger mt-2 d-none" id="error-clave-confirmado-por"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn btn-warning fw-semibold"
+                    id="btn-validar-clave-confirmado-por">
+                    <span class="spinner-border spinner-border-sm me-1 d-none" role="status"
+                        aria-hidden="true"></span>
+                    Habilitar línea
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
 <form method="post" id="form-cierre" enctype="multipart/form-data" novalidate
     data-borrador-url="{% if turno_fijo %}{% url 'cuadre_caja:sesion_guardar' caja.id turno_fijo %}{% endif %}"
     data-borrador-estado-url="{% if turno_fijo %}{% url 'cuadre_caja:sesion_estado' caja.id turno_fijo %}{% endif %}"
@@ -1050,6 +1085,9 @@
         // El nombre "confirmado por" del vuelto solo lo editan las supervisoras;
         // la cajera lo ve, pero el servidor conserva el que ya estaba guardado.
         const puedeEditarConfirmadoPor = {{ puede_editar_confirmado_por|yesno:"true,false" }};
+        // Las supervisoras deben validar su clave en cada línea para poder
+        // elegir quién confirmó. Admin, soporte y superusuario no lo necesitan.
+        const confirmadoPorRequiereClave = {{ confirmado_por_requiere_clave|yesno:"true,false" }};
         const METODOS_NOTA_BANCO = new Set(['PAGO_MOVIL', 'TRANSFERENCIA', 'CASHEA', 'ZELLE']);
         function esMetodoNotaBanco(metodo) {
             return METODOS_NOTA_BANCO.has(String(metodo || '').trim());
@@ -1480,6 +1518,10 @@
                 const notas = inputNotas ? inputNotas.value : '';
                 const confirmadoPor = selectSup ? selectSup.value : '';
                 const confirmadoBanco = selectConf ? selectConf.value : '';
+                // Marca por línea: solo las filas que la supervisora desbloqueó
+                // explícitamente se aceptan al guardar; el resto conserva su
+                // valor anterior en el servidor.
+                const confirmadoPorHabilitado = (selectSup ? !selectSup.disabled : false) || fila.dataset.confirmadoPendienteEnvio === '1';
                 const notasSignificativas = String(notas).trim();
 
                 // Se conserva toda fila con datos, aunque falte el monto: el
@@ -1500,7 +1542,8 @@
                     ref: ref,
                     notas: notas,
                     confirmado_banco: confirmadoBanco,
-                    confirmado_por: confirmadoPor
+                    confirmado_por: confirmadoPor,
+                    confirmado_por_habilitado: confirmadoPorHabilitado
                 });
             });
 
@@ -1513,6 +1556,7 @@
                     const campo = fila.querySelector('[name$="-' + sufijo + '"]');
                     return campo ? campo.value : '';
                 };
+                const selectSupMov = fila.querySelector('[name$="-confirmado_por"]');
                 const movimiento = {
                     tipo: valor('tipo'),
                     moneda: valor('moneda') || 'BS',
@@ -1522,7 +1566,8 @@
                     monto: valor('monto'),
                     referencia: valor('referencia'),
                     motivo: valor('motivo'),
-                    confirmado_por: valor('confirmado_por')
+                    confirmado_por: valor('confirmado_por'),
+                    confirmado_por_habilitado: (selectSupMov ? !selectSupMov.disabled : false) || fila.dataset.confirmadoPendienteEnvio === '1'
                 };
                 if (
                     !numero(movimiento.monto) &&
@@ -1891,12 +1936,11 @@
                 if (sel) {
                     if (sel.name && sel.name.endsWith('-confirmado_banco')) {
                         sel.disabled = !puedeConfirmarBanco;
-                    } else {
-                        sel.disabled = !puedeEditarNotasPagoMovil;
                     }
                 }
                 tdNotas.insertAdjacentElement('afterend', celda);
             });
+            configurarConfirmadoFila(fila);
         }
 
         function insertarFilaVacia(tbody, metodo) {
@@ -1954,13 +1998,13 @@
                             selSup.appendChild(opt);
                         }
                         selSup.value = valSup;
-                        selSup.disabled = !puedeEditarNotasPagoMovil;
                     }
                     const selConf = fila.querySelector('[name$="-confirmado_banco"]');
                     if (selConf) {
                         selConf.value = t.confirmado_banco === 'SI' ? 'SI' : 'NO';
                         selConf.disabled = !puedeConfirmarBanco;
                     }
+                    configurarConfirmadoFila(fila);
                 });
             });
 
@@ -1979,12 +2023,12 @@
         }
 
         function aplicarPermisoConfirmadoPor(fila) {
-            const filas = fila
-                ? [fila]
-                : document.querySelectorAll('.cuerpo-egreso tr.fila-egreso');
-            filas.forEach(function (tr) {
-                const select = tr.querySelector('select[name$="-confirmado_por"]');
-                if (select) select.disabled = !puedeEditarConfirmadoPor;
+            if (fila) {
+                configurarConfirmadoFila(fila);
+                return;
+            }
+            document.querySelectorAll('select[name$="-confirmado_por"]').forEach(function (select) {
+                configurarConfirmadoFila(select.closest('tr') || select.parentElement);
             });
         }
 
@@ -2355,6 +2399,9 @@
                 // Foco al campo monto o banco de la nueva fila
                 const nuevaFila = tbody.lastElementChild;
                 if (nuevaFila) {
+                    lineasConfirmadoDesbloqueadas.delete(claveFilaConfirmacion(nuevaFila));
+                    delete nuevaFila.dataset.confirmadoPendienteEnvio;
+                    configurarConfirmadoFila(nuevaFila);
                     const primerInput = nuevaFila.querySelector('select, input:not([type="hidden"])');
                     if (primerInput) primerInput.focus();
                 }
@@ -2517,6 +2564,185 @@
             actualizarImagenes();
         }
 
+        const modalClaveConfirmadoEl = document.getElementById('modal-clave-confirmado-por');
+        const inputClaveConfirmado = document.getElementById('clave-confirmado-por');
+        const btnValidarClaveConfirmado = document.getElementById('btn-validar-clave-confirmado-por');
+        const errorClaveConfirmado = document.getElementById('error-clave-confirmado-por');
+        const urlDesbloqueoConfirmado = "{% url 'cuadre_caja:desbloquear_confirmado_por' caja.id %}";
+        // Solo las líneas desbloqueadas en esta pantalla se habilitan; el resto
+        // conserva su valor. Se recuerda la clave de contenido de cada fila para
+        // reaplicar el estado cuando el servidor vuelve a pintar la tabla.
+        const lineasConfirmadoDesbloqueadas = new Set();
+        let filaConfirmadoPendiente = null;
+        const modalClaveConfirmado = (modalClaveConfirmadoEl && window.bootstrap)
+            ? window.bootstrap.Modal.getOrCreateInstance(modalClaveConfirmadoEl)
+            : null;
+
+        function claveFilaConfirmacion(fila) {
+            if (!fila) return '';
+            const valor = function (sufijo) {
+                const campo = fila.querySelector('[name$="-' + sufijo + '"]');
+                return campo ? String(campo.value || '').trim() : '';
+            };
+            const monto = numero(valor('monto') || 0).toFixed(2);
+            if (fila.classList.contains('fila-egreso')) {
+                return [
+                    valor('tipo'), valor('banco'), valor('moneda') || 'BS',
+                    monto, valor('referencia')
+                ].join('|');
+            }
+            return [valor('metodo_pago'), valor('banco'), monto, valor('ref')].join('|');
+        }
+
+        function filaConfirmadoHabilitada(fila) {
+            if (!puedeEditarConfirmadoPor) return false;
+            if (!confirmadoPorRequiereClave) return true;
+            return lineasConfirmadoDesbloqueadas.has(claveFilaConfirmacion(fila));
+        }
+
+        function sincronizarMarcaConfirmado(fila, habilitada) {
+            const select = fila ? fila.querySelector('select[name$="-confirmado_por"]') : null;
+            if (!select || !select.name) return;
+            const celda = select.closest('td') || select.parentElement;
+            if (!celda) return;
+            const nombre = select.name.replace(/-confirmado_por$/, '') + '-confirmado_por_habilitado';
+            let marca = celda.querySelector('input[type="hidden"][name="' + nombre + '"]');
+            if (!marca) {
+                marca = document.createElement('input');
+                marca.type = 'hidden';
+                marca.name = nombre;
+                celda.appendChild(marca);
+            }
+            marca.value = (habilitada || (fila && fila.dataset.confirmadoPendienteEnvio === '1')) ? '1' : '0';
+        }
+
+        function configurarConfirmadoFila(fila) {
+            if (!fila) return;
+            const select = fila.querySelector('select[name$="-confirmado_por"]');
+            if (!select) return;
+            const habilitada = filaConfirmadoHabilitada(fila);
+            select.disabled = !habilitada;
+            sincronizarMarcaConfirmado(fila, habilitada);
+
+            const celda = select.closest('td') || select.parentElement;
+            let boton = celda ? celda.querySelector('.btn-desbloquear-linea') : null;
+            if (confirmadoPorRequiereClave && puedeEditarConfirmadoPor && !habilitada) {
+                if (!boton) {
+                    boton = document.createElement('button');
+                    boton.type = 'button';
+                    boton.className = 'btn btn-sm btn-outline-warning ms-1 py-0 px-1 btn-desbloquear-linea';
+                    boton.title = 'Habilitar «Confirmado por» en esta línea';
+                    boton.innerHTML = '<i class="bi bi-lock-fill"></i>';
+                    boton.addEventListener('click', function () {
+                        filaConfirmadoPendiente = fila;
+                        if (modalClaveConfirmado) {
+                            modalClaveConfirmado.show();
+                        }
+                    });
+                    select.insertAdjacentElement('afterend', boton);
+                }
+                boton.classList.remove('d-none');
+            } else if (boton) {
+                boton.classList.add('d-none');
+            }
+        }
+
+        document.addEventListener('change', function (e) {
+            const selectSup = e.target.closest('select[name$="-confirmado_por"]');
+            if (!selectSup) return;
+            const fila = selectSup.closest('tr');
+            if (!fila) return;
+            const selectConf = fila.querySelector('select[name$="-confirmado_banco"]');
+            if (selectConf) {
+                selectConf.value = String(selectSup.value || '').trim() ? 'SI' : 'NO';
+            }
+            if (confirmadoPorRequiereClave && puedeEditarConfirmadoPor) {
+                fila.dataset.confirmadoPendienteEnvio = '1';
+                lineasConfirmadoDesbloqueadas.delete(claveFilaConfirmacion(fila));
+                configurarConfirmadoFila(fila);
+            }
+        });
+
+        if (inputClaveConfirmado && btnValidarClaveConfirmado) {
+            const spinnerClaveConfirmado = btnValidarClaveConfirmado.querySelector('.spinner-border');
+            const mostrarErrorClave = function (texto) {
+                if (!errorClaveConfirmado) return;
+                errorClaveConfirmado.textContent = texto;
+                errorClaveConfirmado.classList.remove('d-none');
+            };
+            const ocupadoConfirmadoPor = function (ocupado) {
+                btnValidarClaveConfirmado.disabled = ocupado;
+                if (spinnerClaveConfirmado) {
+                    spinnerClaveConfirmado.classList.toggle('d-none', !ocupado);
+                }
+            };
+            const desbloquearConfirmadoPor = function () {
+                if (!filaConfirmadoPendiente) {
+                    if (modalClaveConfirmado) modalClaveConfirmado.hide();
+                    return;
+                }
+                const clave = inputClaveConfirmado.value || '';
+                if (!clave.trim()) {
+                    mostrarErrorClave('Ingresa tu contraseña.');
+                    inputClaveConfirmado.focus();
+                    return;
+                }
+                ocupadoConfirmadoPor(true);
+                fetch(urlDesbloqueoConfirmado, {
+                    method: 'POST',
+                    headers: {
+                        'X-CSRFToken': csrfInput ? csrfInput.value : '',
+                        'X-Requested-With': 'XMLHttpRequest'
+                    },
+                    body: new URLSearchParams({ clave: clave })
+                }).then(function (respuesta) {
+                    return respuesta.json().then(function (datos) {
+                        return { ok: respuesta.ok, datos: datos };
+                    });
+                }).then(function (resultado) {
+                    if (resultado.ok && resultado.datos.ok) {
+                        const claveLinea = claveFilaConfirmacion(filaConfirmadoPendiente);
+                        if (claveLinea) {
+                            lineasConfirmadoDesbloqueadas.add(claveLinea);
+                        }
+                        configurarConfirmadoFila(filaConfirmadoPendiente);
+                        filaConfirmadoPendiente = null;
+                        if (modalClaveConfirmado) modalClaveConfirmado.hide();
+                        return;
+                    }
+                    mostrarErrorClave(
+                        (resultado.datos && resultado.datos.error) ||
+                        'No se pudo habilitar la selección.'
+                    );
+                    ocupadoConfirmadoPor(false);
+                }).catch(function () {
+                    mostrarErrorClave('No se pudo validar la contraseña. Intenta de nuevo.');
+                    ocupadoConfirmadoPor(false);
+                });
+            };
+            if (modalClaveConfirmadoEl) {
+                modalClaveConfirmadoEl.addEventListener('shown.bs.modal', function () {
+                    inputClaveConfirmado.value = '';
+                    if (errorClaveConfirmado) {
+                        errorClaveConfirmado.textContent = '';
+                        errorClaveConfirmado.classList.add('d-none');
+                    }
+                    ocupadoConfirmadoPor(false);
+                    inputClaveConfirmado.focus();
+                });
+                modalClaveConfirmadoEl.addEventListener('hidden.bs.modal', function () {
+                    filaConfirmadoPendiente = null;
+                });
+            }
+            btnValidarClaveConfirmado.addEventListener('click', desbloquearConfirmadoPor);
+            inputClaveConfirmado.addEventListener('keydown', function (evento) {
+                if (evento.key === 'Enter') {
+                    evento.preventDefault();
+                    desbloquearConfirmadoPor();
+                }
+            });
+        }
+
         aplicarPermisoConfirmadoPor();
 
         form.addEventListener('submit', function (evento) {
@@ -2606,6 +2832,9 @@
                     clearTimeout(temporizadorBorrador);
                     reindexarTransacciones();
                     reindexarImagenes();
+                    document.querySelectorAll('tr[data-confirmado-pendiente-envio="1"] select[name$="-confirmado_por"]').forEach(function (sel) {
+                        sel.disabled = false;
+                    });
                     form.submit();
                 }
             });

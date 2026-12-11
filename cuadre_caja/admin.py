@@ -9,6 +9,7 @@ from .models import (
     EgresoGeneral,
     EgresoCierre,
     ImagenCierre,
+    ModificacionEgresoGeneral,
     Sucursal,
 )
 
@@ -107,6 +108,21 @@ class EgresoGeneralAdmin(admin.ModelAdmin):
     search_fields = ("motivo", "cedula", "telefono", "referencia")
     date_hierarchy = "fecha_registro"
     readonly_fields = ("fecha_registro", "usuario")
+
+
+@admin.register(ModificacionEgresoGeneral)
+class ModificacionEgresoGeneralAdmin(admin.ModelAdmin):
+    list_display = ("fecha", "egreso", "usuario", "motivo")
+    list_filter = ("fecha", "usuario")
+    search_fields = ("motivo", "detalle", "egreso__motivo")
+    date_hierarchy = "fecha"
+    readonly_fields = ("egreso", "usuario", "motivo", "detalle", "fecha")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(AjusteSupervisora)

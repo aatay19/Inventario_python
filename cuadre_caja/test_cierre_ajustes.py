@@ -126,6 +126,9 @@ def _post_cierre(
                 f"transacciones-{indice}-notas": fila.get("notas", ""),
                 f"transacciones-{indice}-confirmado_banco": fila.get("confirmado_banco", "NO"),
                 f"transacciones-{indice}-confirmado_por": fila.get("confirmado_por", ""),
+                f"transacciones-{indice}-confirmado_por_habilitado": fila.get(
+                    "confirmado_por_habilitado", "1"
+                ),
             }
         )
 
@@ -141,6 +144,9 @@ def _post_cierre(
                 f"egresos-{indice}-referencia": fila.get("referencia", ""),
                 f"egresos-{indice}-motivo": fila.get("motivo", ""),
                 f"egresos-{indice}-confirmado_por": fila.get("confirmado_por", ""),
+                f"egresos-{indice}-confirmado_por_habilitado": fila.get(
+                    "confirmado_por_habilitado", "1"
+                ),
             }
         )
 
@@ -1532,12 +1538,23 @@ class NotasSelectPagoMovilTransferenciaTests(TestCase):
         self.client.force_login(self.supervisor)
         resp_get_sup = self.client.get(url)
         self.assertEqual(resp_get_sup.status_code, 200)
+        self.assertTrue(resp_get_sup.context["confirmado_por_bloqueado"])
         self.assertContains(resp_get_sup, 'plantilla-confirmacion-banco')
         html_sup = resp_get_sup.content.decode()
         tag_conf_sup = re.search(
             r'<select[^>]*name="transacciones-\d+-confirmado_banco"[^>]*>', html_sup
         ).group(0)
         self.assertIn("disabled", tag_conf_sup)
+
+        # La supervisora habilita la selección de «Confirmado por» con su clave.
+        desbloqueo = self.client.post(
+            reverse("cuadre_caja:desbloquear_confirmado_por", args=[self.caja.id]),
+            {"clave": "clave123"},
+        )
+        self.assertEqual(desbloqueo.status_code, 200)
+        self.assertTrue(desbloqueo.json()["ok"])
+        resp_get_sup = self.client.get(url)
+        self.assertFalse(resp_get_sup.context["confirmado_por_bloqueado"])
 
         datos = _post_cierre(
             transacciones=[
@@ -1651,6 +1668,98 @@ class NotasSelectPagoMovilTransferenciaTests(TestCase):
         tr = cierre.transacciones.get(metodo_pago="TRANSFERENCIA")
         self.assertEqual(tr.confirmado_banco, "NO")
         self.assertEqual(tr.confirmado_por, "Maria")
+
+    def test_supervisor_sin_clave_no_cambia_el_confirmado_por(self):
+        url = reverse("cuadre_caja:cerrar_caja", args=[self.caja.id])
+        self.client.force_login(self.supervisor)
+
+        datos = _post_cierre(
+            transacciones=[
+                {
+                    "metodo_pago": "PAGO_MOVIL",
+                    "banco": "Banesco",
+                    "monto": "100.00",
+                    "ref": "1234",
+                    "notas": "",
+                    "confirmado_por": "Maria",
+                },
+            ]
+        )
+        respuesta = self.client.post(url, datos)
+        self.assertEqual(respuesta.status_code, 302)
+
+        cierre = CierreCaja.objects.get(caja=self.caja, turno="AM")
+        pm = cierre.transacciones.get(metodo_pago="PAGO_MOVIL")
+        self.assertEqual(pm.confirmado_por, "")
+
+    def test_supervisor_no_puede_desbloquear_con_clave_incorrecta(self):
+        self.client.force_login(self.supervisor)
+        url = reverse("cuadre_caja:desbloquear_confirmado_por", args=[self.caja.id])
+
+        respuesta = self.client.post(url, {"clave": "incorrecta"})
+
+        self.assertEqual(respuesta.status_code, 400)
+        self.assertFalse(respuesta.json()["ok"])
+        cuadre = self.client.get(
+            reverse("cuadre_caja:cerrar_caja", args=[self.caja.id])
+        )
+        self.assertTrue(cuadre.context["confirmado_por_bloqueado"])
+
+    def test_solo_cambia_el_confirmado_por_de_las_lineas_desbloqueadas(self):
+        self.client.force_login(self.supervisor)
+        sesion = abrir_o_obtener_sesion(
+            caja=self.caja, fecha=timezone.localdate(), turno="AM",
+            usuario=self.supervisor,
+        )
+        CierreTransaccion.objects.create(
+            cierre=sesion, metodo_pago="PAGO_MOVIL", banco="Banesco",
+            monto=Decimal("100.00"), ref="1234", confirmado_banco="NO",
+            confirmado_por="Barbara",
+        )
+        CierreTransaccion.objects.create(
+            cierre=sesion, metodo_pago="TRANSFERENCIA", banco="Mercantil",
+            monto=Decimal("50.00"), ref="5678", confirmado_banco="NO",
+            confirmado_por="Barbara",
+        )
+        self.client.post(
+            reverse("cuadre_caja:desbloquear_confirmado_por", args=[self.caja.id]),
+            {"clave": "clave123"},
+        )
+
+        datos = _post_cierre(
+            transacciones=[
+                {
+                    "metodo_pago": "PAGO_MOVIL",
+                    "banco": "Banesco",
+                    "monto": "100.00",
+                    "ref": "1234",
+                    "confirmado_por": "Maria",
+                    "confirmado_por_habilitado": "1",
+                },
+                {
+                    "metodo_pago": "TRANSFERENCIA",
+                    "banco": "Mercantil",
+                    "monto": "50.00",
+                    "ref": "5678",
+                    "confirmado_por": "Olimar",
+                    "confirmado_por_habilitado": "0",
+                },
+            ]
+        )
+        respuesta = self.client.post(
+            reverse("cuadre_caja:cerrar_caja", args=[self.caja.id]), datos
+        )
+        self.assertEqual(respuesta.status_code, 302)
+
+        cierre = CierreCaja.objects.get(caja=self.caja, turno="AM")
+        self.assertEqual(
+            cierre.transacciones.get(metodo_pago="PAGO_MOVIL").confirmado_por,
+            "Maria",
+        )
+        self.assertEqual(
+            cierre.transacciones.get(metodo_pago="TRANSFERENCIA").confirmado_por,
+            "Barbara",
+        )
 
 
 class CajeraNoModificaConfirmacionesTests(TestCase):
@@ -1922,6 +2031,7 @@ class ConfirmadoBancoAutosaveTests(TestCase):
                     "notas": "",
                     "confirmado_banco": confirmado_banco,
                     "confirmado_por": "Maria",
+                    "confirmado_por_habilitado": True,
                 }
             ],
             "movimientos": [],
@@ -1933,6 +2043,10 @@ class ConfirmadoBancoAutosaveTests(TestCase):
             caja=self.caja, fecha=self.hoy, turno="AM", usuario=usuario
         )
         self.client.force_login(usuario)
+        self.client.post(
+            reverse("cuadre_caja:desbloquear_confirmado_por", args=[self.caja.id]),
+            {"clave": "clave123"},
+        )
         return self.client.post(
             reverse("cuadre_caja:sesion_guardar", args=[self.caja.id, "AM"]),
             data=json.dumps(self._payload(confirmado_banco)),
@@ -1974,6 +2088,73 @@ class ConfirmadoBancoAutosaveTests(TestCase):
         self.assertEqual(transaccion.confirmado_banco, "SI")
         self.assertEqual(transaccion.confirmado_por, "Maria")
 
+    def test_supervisor_sin_clave_no_cambia_el_nombre_desde_autosave(self):
+        supervisor = _crear_usuario(
+            "autosave_super_bloqueado", rol="supervisor_cuadre_caja"
+        )
+        sesion = abrir_o_obtener_sesion(
+            caja=self.caja, fecha=self.hoy, turno="AM", usuario=supervisor
+        )
+        CierreTransaccion.objects.create(
+            cierre=sesion,
+            metodo_pago="PAGO_MOVIL",
+            banco="Banesco",
+            monto=Decimal("100.00"),
+            ref="1234",
+            confirmado_banco="SI",
+            confirmado_por="Barbara",
+        )
+        self.client.force_login(supervisor)
+
+        respuesta = self.client.post(
+            reverse("cuadre_caja:sesion_guardar", args=[self.caja.id, "AM"]),
+            data=json.dumps(self._payload("NO")),
+            content_type="application/json",
+        )
+        self.assertEqual(respuesta.status_code, 200, respuesta.content)
+
+        transaccion = CierreTransaccion.objects.get(
+            cierre__caja=self.caja, ref="1234"
+        )
+        self.assertEqual(transaccion.confirmado_banco, "SI")
+        self.assertEqual(transaccion.confirmado_por, "Barbara")
+
+    def test_supervisor_desbloqueado_conserva_las_lineas_sin_marca(self):
+        supervisor = _crear_usuario(
+            "autosave_super_linea", rol="supervisor_cuadre_caja"
+        )
+        sesion = abrir_o_obtener_sesion(
+            caja=self.caja, fecha=self.hoy, turno="AM", usuario=supervisor
+        )
+        CierreTransaccion.objects.create(
+            cierre=sesion,
+            metodo_pago="PAGO_MOVIL",
+            banco="Banesco",
+            monto=Decimal("100.00"),
+            ref="1234",
+            confirmado_banco="SI",
+            confirmado_por="Barbara",
+        )
+        self.client.force_login(supervisor)
+        self.client.post(
+            reverse("cuadre_caja:desbloquear_confirmado_por", args=[self.caja.id]),
+            {"clave": "clave123"},
+        )
+        payload = self._payload("NO")
+        payload["transacciones"][0]["confirmado_por_habilitado"] = False
+
+        respuesta = self.client.post(
+            reverse("cuadre_caja:sesion_guardar", args=[self.caja.id, "AM"]),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+        self.assertEqual(respuesta.status_code, 200, respuesta.content)
+
+        transaccion = CierreTransaccion.objects.get(
+            cierre__caja=self.caja, ref="1234"
+        )
+        self.assertEqual(transaccion.confirmado_por, "Barbara")
+
     def test_supervisor_guarda_motivo_y_nombre_del_vuelto_en_autosave(self):
         supervisor = _crear_usuario(
             "autosave_super_vuelto", rol="supervisor_cuadre_caja"
@@ -1990,6 +2171,10 @@ class ConfirmadoBancoAutosaveTests(TestCase):
             referencia="999",
         )
         self.client.force_login(supervisor)
+        self.client.post(
+            reverse("cuadre_caja:desbloquear_confirmado_por", args=[self.caja.id]),
+            {"clave": "clave123"},
+        )
 
         respuesta = self.client.post(
             reverse("cuadre_caja:sesion_guardar", args=[self.caja.id, "AM"]),
@@ -2006,6 +2191,7 @@ class ConfirmadoBancoAutosaveTests(TestCase):
                             "referencia": "999",
                             "motivo": "Pago al proveedor",
                             "confirmado_por": "Maria",
+                            "confirmado_por_habilitado": True,
                         }
                     ],
                     "novedades": [],

@@ -959,6 +959,22 @@ class CuadreSiNoTests(TestCase):
         self.cierre.refresh_from_db()
         self.assertEqual(self.cierre.cuadre_si_no, "")
 
+    def test_supervisora_en_todas_puede_modificar_cuadre(self):
+        usuario = get_user_model().objects.create_user(
+            username="cuadre_supervisora_todas", password="clave123"
+        )
+        perfil = usuario.perfilusuario
+        perfil.rol = "supervisor_cuadre_caja"
+        perfil.sucursal = None
+        perfil.save()
+        self.client.force_login(usuario)
+
+        respuesta = self.client.post(self.url_actualizar, {"cuadre": "SI"})
+
+        self.assertEqual(respuesta.status_code, 302)
+        self.cierre.refresh_from_db()
+        self.assertEqual(self.cierre.cuadre_si_no, "SI")
+
     def test_admin_puede_modificar_cuadre(self):
         self._login("admin", superuser=True)
         respuesta = self.client.post(self.url_actualizar, {"cuadre": "SI"})

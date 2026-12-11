@@ -1,0 +1,167 @@
+{% extends "cuadre_caja/layout/base_cuadre.html" %}
+
+{% block title %}Editar egreso | Cuadre de Caja{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
+    <div>
+        <h1 class="cc-title mb-1">Modificar egreso independiente</h1>
+        <p class="text-muted mb-0">
+            {{ egreso.get_tipo_display }} registrado el
+            {{ egreso.fecha_registro|date:"d/m/Y H:i" }}
+            {% if egreso.sucursal %}
+            · <span class="badge bg-primary-subtle text-primary-emphasis">{{ egreso.sucursal.codigo }}</span>
+            {{ egreso.sucursal.nombre }}
+            {% endif %}
+        </p>
+    </div>
+    <a href="{% url 'cuadre_caja:egresos' %}" class="btn btn-light border">
+        <i class="bi bi-arrow-left me-1"></i> Volver a egresos
+    </a>
+</div>
+
+<div class="card cc-card mb-4">
+    <div class="card-header bg-white border-0 pt-3 px-3 px-lg-4">
+        <h5 class="mb-0 fw-bold">
+            <i class="bi bi-pencil-square me-2 text-warning"></i>Datos del registro
+        </h5>
+        <p class="small text-muted mb-0">
+            Cada modificación queda registrada con su motivo, usuario y fecha.
+        </p>
+    </div>
+    <div class="card-body px-3 px-lg-4 pb-4">
+        <form method="post" enctype="multipart/form-data" novalidate>
+            {% csrf_token %}
+
+            {% if form.non_field_errors %}
+            <div class="alert alert-danger py-2">
+                {% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}
+            </div>
+            {% endif %}
+
+            <div class="row g-3">
+                <div class="col-12 col-md-3">
+                    <label for="{{ form.sucursal.id_for_label }}" class="form-label fw-semibold">{{ form.sucursal.label }}</label>
+                    {{ form.sucursal }}
+                    {% for error in form.sucursal.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                </div>
+                <div class="col-12 col-md-3">
+                    <label for="{{ form.tipo.id_for_label }}" class="form-label fw-semibold">{{ form.tipo.label }}</label>
+                    {{ form.tipo }}
+                    {% for error in form.tipo.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                </div>
+                <div class="col-12 col-md-6">
+                    <label for="{{ form.motivo.id_for_label }}" class="form-label fw-semibold">{{ form.motivo.label }}</label>
+                    {{ form.motivo }}
+                    {% for error in form.motivo.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                </div>
+
+                <div class="col-12 col-md-3">
+                    <label for="{{ form.cedula.id_for_label }}" class="form-label fw-semibold">{{ form.cedula.label }}</label>
+                    {{ form.cedula }}
+                    {% for error in form.cedula.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                </div>
+                <div class="col-12 col-md-3">
+                    <label for="{{ form.telefono.id_for_label }}" class="form-label fw-semibold">{{ form.telefono.label }}</label>
+                    {{ form.telefono }}
+                    {% for error in form.telefono.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                </div>
+                <div class="col-12 col-md-3">
+                    <label for="{{ form.banco.id_for_label }}" class="form-label fw-semibold">{{ form.banco.label }}</label>
+                    {{ form.banco }}
+                    {% for error in form.banco.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                </div>
+                <div class="col-12 col-md-3">
+                    <label for="{{ form.moneda.id_for_label }}" class="form-label fw-semibold">{{ form.moneda.label }}</label>
+                    {{ form.moneda }}
+                    {% for error in form.moneda.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                </div>
+
+                <div class="col-12 col-md-3">
+                    <label for="{{ form.monto.id_for_label }}" class="form-label fw-semibold">{{ form.monto.label }}</label>
+                    {{ form.monto }}
+                    {% for error in form.monto.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                </div>
+                <div class="col-12 col-md-3">
+                    <label for="{{ form.tasa_dia.id_for_label }}" class="form-label fw-semibold">{{ form.tasa_dia.label }}</label>
+                    {{ form.tasa_dia }}
+                    {% for error in form.tasa_dia.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                    <div class="form-text">Convierte el monto en Bs a dólares (Bs ÷ tasa).</div>
+                </div>
+                <div class="col-12 col-md-4">
+                    <label for="{{ form.referencia.id_for_label }}" class="form-label fw-semibold">{{ form.referencia.label }}</label>
+                    {{ form.referencia }}
+                    {% for error in form.referencia.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                </div>
+                <div class="col-12 col-md-4">
+                    <label for="{{ form.imagen.id_for_label }}" class="form-label fw-semibold">{{ form.imagen.label }}</label>
+                    {{ form.imagen }}
+                    {% for error in form.imagen.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                    {% if egreso.imagen %}
+                    <div class="form-text">
+                        Imagen actual:
+                        <a href="{{ egreso.imagen.url }}" target="_blank" rel="noopener">ver</a>.
+                    </div>
+                    {% endif %}
+                </div>
+
+                <div class="col-12">
+                    <div class="border border-warning rounded-3 bg-warning-subtle p-3">
+                        <label for="{{ form.motivo_modificacion.id_for_label }}" class="form-label fw-semibold text-warning-emphasis">
+                            <i class="bi bi-exclamation-triangle me-1"></i>{{ form.motivo_modificacion.label }}
+                            <span class="text-danger">*</span>
+                        </label>
+                        {{ form.motivo_modificacion }}
+                        {% for error in form.motivo_modificacion.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+                        <div class="form-text">{{ form.motivo_modificacion.help_text }}</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="d-flex flex-wrap justify-content-end gap-2 mt-4">
+                <a href="{% url 'cuadre_caja:egresos' %}" class="btn btn-light border">Cancelar</a>
+                <button type="submit" class="btn btn-warning">
+                    <i class="bi bi-save me-1"></i> Guardar cambios
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="card cc-card">
+    <div class="card-header bg-white border-0 pt-3 px-3 px-lg-4">
+        <h5 class="mb-0 fw-bold">
+            <i class="bi bi-clock-history me-2 text-secondary"></i>Historial de modificaciones
+        </h5>
+    </div>
+    <div class="card-body px-3 px-lg-4 pb-4">
+        {% if modificaciones %}
+        <ul class="list-unstyled mb-0">
+            {% for modificacion in modificaciones %}
+            <li class="border-start border-3 border-warning ps-3 mb-3">
+                <div class="d-flex flex-wrap justify-content-between gap-2">
+                    <span class="fw-semibold">{{ modificacion.motivo }}</span>
+                    <span class="small text-muted">{{ modificacion.fecha|date:"d/m/Y H:i" }}</span>
+                </div>
+                <div class="small text-muted mb-1">
+                    Por
+                    {% if modificacion.usuario %}
+                    {{ modificacion.usuario.get_full_name|default:modificacion.usuario.username }}
+                    {% else %}
+                    usuario eliminado
+                    {% endif %}
+                </div>
+                {% if modificacion.detalle %}
+                <div class="small" style="white-space: pre-line;">{{ modificacion.detalle }}</div>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="text-muted mb-0">
+            Este egreso todavía no tiene modificaciones registradas.
+        </p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

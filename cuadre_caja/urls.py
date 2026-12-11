@@ -33,6 +33,11 @@ urlpatterns = [
         name="cerrar_caja_turno",
     ),
     path(
+        "caja/<int:caja_id>/confirmado-por/desbloquear/",
+        views.desbloquear_confirmado_por,
+        name="desbloquear_confirmado_por",
+    ),
+    path(
         "caja/<int:caja_id>/borrador/<str:turno>/",
         views.sesion_guardar,
         name="sesion_guardar",
@@ -48,6 +53,11 @@ urlpatterns = [
         name="departamento_estado",
     ),
     path("egresos/", views.egresos, name="egresos"),
+    path(
+        "egreso/<int:egreso_id>/editar/",
+        views.egreso_editar,
+        name="egreso_editar",
+    ),
     path(
         "egreso/<int:egreso_id>/confirmar-banco/",
         views.egreso_confirmar_banco,

@@ -83,6 +83,7 @@
             </div>
         </div>
     </div>
+    {% if not ocultar_totales_generales %}
     <div class="col-6 col-md-3">
         <div class="card cc-card h-100">
             <div class="card-body">
@@ -99,6 +100,7 @@
             </div>
         </div>
     </div>
+    {% endif %}
 </div>
 
 {% if total_registros %}
@@ -122,12 +124,14 @@
                         </span>
                     </span>
                 </span>
+                {% if not ocultar_totales_generales %}
                 <span class="ms-auto d-none d-md-flex gap-3 pe-2 small">
                     <span class="text-muted">Bs {{ dia.total_bs|floatformat:2 }}</span>
                     <span class="text-muted">USD {{ dia.total_usd|floatformat:2 }}</span>
                     <span class="fw-semibold">Total Bs {{ dia.total_equivalente_bs|floatformat:2 }}</span>
                     <span class="fw-semibold text-primary">Total USD {{ dia.total_equivalente_usd|floatformat:2 }}</span>
                 </span>
+                {% endif %}
             </button>
         </h2>
         <div id="dia-{{ dia.fecha|date:'Ymd' }}" class="accordion-collapse collapse {% if forloop.first %}show{% endif %}"
@@ -140,9 +144,9 @@
                         <i class="bi bi-shop me-1"></i>{{ grupo_sucursal.sucursal.nombre }}
                     </h6>
                     <span class="small text-muted">
-                        {{ grupo_sucursal.cantidad }} cierre{{ grupo_sucursal.cantidad|pluralize }} ·
+                        {{ grupo_sucursal.cantidad }} cierre{{ grupo_sucursal.cantidad|pluralize }}{% if not ocultar_totales_generales %} ·
                         Bs {{ grupo_sucursal.total_equivalente_bs|floatformat:2 }} ·
-                        USD {{ grupo_sucursal.total_equivalente_usd|floatformat:2 }}
+                        USD {{ grupo_sucursal.total_equivalente_usd|floatformat:2 }}{% endif %}
                     </span>
                 </div>
                 {% for grupo in grupo_sucursal.departamentos %}
@@ -151,9 +155,9 @@
                         <i class="bi bi-diagram-3 me-1"></i>{{ grupo.departamento.nombre }}
                     </h6>
                     <span class="small text-muted">
-                        {{ grupo.cantidad }} cierre{{ grupo.cantidad|pluralize }} ·
+                        {{ grupo.cantidad }} cierre{{ grupo.cantidad|pluralize }}{% if not ocultar_totales_generales %} ·
                         Total Bs {{ grupo.total_equivalente_bs|floatformat:2 }} ·
-                        Total USD {{ grupo.total_equivalente_usd|floatformat:2 }}
+                        Total USD {{ grupo.total_equivalente_usd|floatformat:2 }}{% endif %}
                     </span>
                 </div>
                 <div class="table-responsive">
@@ -210,7 +214,7 @@
                                 </td>
                                 <td class="text-end pe-3">
                                     <div class="d-inline-flex gap-1">
-                                        {% if cuadre_es_supervisor %}
+                                        {% if puede_revisar_banco %}
                                         <button type="button"
                                             class="btn btn-sm btn-outline-primary btn-revision-pago-movil text-nowrap"
                                             data-cierre-id="{{ cierre.id }}"
@@ -246,6 +250,7 @@
                         </tbody>
                     </table>
                 </div>
+                {% if not ocultar_totales_generales %}
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 bg-light px-3 py-2 small">
                     <span class="fw-semibold">Subtotal {{ grupo.departamento.nombre }}</span>
                     <span>Bs <strong>{{ grupo.total_bs|floatformat:2 }}</strong></span>
@@ -253,26 +258,31 @@
                     <span>Total en Bs <strong>{{ grupo.total_equivalente_bs|floatformat:2 }}</strong></span>
                     <span>Total en USD <strong>{{ grupo.total_equivalente_usd|floatformat:2 }}</strong></span>
                 </div>
+                {% endif %}
                 {% endfor %}
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 px-3 py-2 small border-top">
                     <span class="fw-semibold">
                         Subtotal {{ grupo_sucursal.sucursal.codigo }} · {{ grupo_sucursal.sucursal.nombre }}
                     </span>
                     <span>Cierres <strong>{{ grupo_sucursal.cantidad }}</strong></span>
+                    {% if not ocultar_totales_generales %}
                     <span>Bs <strong>{{ grupo_sucursal.total_bs|floatformat:2 }}</strong></span>
                     <span>USD <strong>{{ grupo_sucursal.total_usd|floatformat:2 }}</strong></span>
                     <span>Total en Bs <strong>{{ grupo_sucursal.total_equivalente_bs|floatformat:2 }}</strong></span>
                     <span>Total en USD <strong>{{ grupo_sucursal.total_equivalente_usd|floatformat:2 }}</strong></span>
+                    {% endif %}
                 </div>
                 {% endfor %}
 
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 border-top px-3 py-3 fw-bold">
-                    <span>Total del día</span>
+                    <span>{% if ocultar_totales_generales %}Resumen del día{% else %}Total del día{% endif %}</span>
                     <span>Cierres: {{ dia.cantidad }}</span>
+                    {% if not ocultar_totales_generales %}
                     <span>Bs {{ dia.total_bs|floatformat:2 }}</span>
                     <span>USD {{ dia.total_usd|floatformat:2 }}</span>
                     <span>Total en Bs {{ dia.total_equivalente_bs|floatformat:2 }}</span>
                     <span>Total en USD {{ dia.total_equivalente_usd|floatformat:2 }}</span>
+                    {% endif %}
                 </div>
             </div>
         </div>

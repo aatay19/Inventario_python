@@ -254,13 +254,20 @@
                         <th class="text-end">Equivalente USD</th>
                         <th>Referencia</th>
                         <th>Imagen</th>
-                        <th class="pe-3">Usuario</th>
+                        <th>Usuario</th>
+                        <th class="text-end pe-3">Acciones</th>
                     </tr>
                 </thead>
                 <tbody>
                     {% for egreso in egresos %}
                     <tr>
-                        <td class="ps-3 text-nowrap">{{ egreso.fecha_registro|date:"d/m/Y H:i" }}</td>
+                        <td class="ps-3 text-nowrap">
+                            {{ egreso.fecha_registro|date:"d/m/Y H:i" }}
+                            {% if egreso.modificaciones.all %}
+                            <i class="bi bi-clock-history ms-1 text-warning"
+                                title="Egreso modificado {{ egreso.modificaciones.all|length }} vez/veces"></i>
+                            {% endif %}
+                        </td>
                         <td class="text-nowrap">
                             {% if egreso.sucursal %}
                             <span class="badge bg-primary-subtle text-primary-emphasis">{{ egreso.sucursal.codigo }}</span>
@@ -325,17 +332,27 @@
                             —
                             {% endif %}
                         </td>
-                        <td class="pe-3">
+                        <td>
                             {% if egreso.usuario %}
                                 {{ egreso.usuario.get_full_name|default:egreso.usuario.first_name|default:egreso.usuario.username }}
                             {% else %}
                                 —
                             {% endif %}
                         </td>
+                        <td class="text-end pe-3">
+                            {% if puede_editar_todos or egreso.usuario_id == request.user.id %}
+                            <a href="{% url 'cuadre_caja:egreso_editar' egreso.id %}"
+                                class="btn btn-sm btn-outline-warning" title="Modificar egreso">
+                                <i class="bi bi-pencil-square"></i>
+                            </a>
+                            {% else %}
+                            <span class="text-muted">—</span>
+                            {% endif %}
+                        </td>
                     </tr>
                     {% empty %}
                     <tr>
-                        <td colspan="15" class="text-center text-muted py-5">
+                        <td colspan="16" class="text-center text-muted py-5">
                             <i class="bi bi-inbox fs-2 d-block mb-2"></i>
                             No hay egresos, devoluciones ni abonos registrados.
                         </td>

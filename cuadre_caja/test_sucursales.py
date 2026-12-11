@@ -127,6 +127,109 @@ class SucursalAislamientoTests(TestCase):
         self.assertContains(respuesta, "Caja A")
         self.assertNotContains(respuesta, "Caja B")
 
+    def test_historial_oculta_totales_generales_al_supervisor(self):
+        respuesta = self.client.get(reverse("cuadre_caja:historial"))
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertTrue(respuesta.context["ocultar_totales_generales"])
+        self.assertContains(respuesta, "Caja A")
+        self.assertContains(respuesta, "Resumen del día")
+        self.assertContains(respuesta, "80,00")
+        self.assertNotContains(respuesta, "Total en bolívares")
+        self.assertNotContains(respuesta, "Total en dólares")
+        self.assertNotContains(respuesta, "Total del día")
+
+    def test_historial_muestra_totales_generales_al_admin(self):
+        admin = get_user_model().objects.create_superuser(
+            username="admin_totales_historial", password="clave123"
+        )
+        self.client.force_login(admin)
+
+        respuesta = self.client.get(reverse("cuadre_caja:historial"))
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertFalse(respuesta.context["ocultar_totales_generales"])
+        self.assertContains(respuesta, "Total en bolívares")
+        self.assertContains(respuesta, "Total en dólares")
+        self.assertContains(respuesta, "Total del día")
+
+    def test_historial_oculta_revision_banco_al_supervisor(self):
+        respuesta = self.client.get(reverse("cuadre_caja:historial"))
+
+        self.assertFalse(respuesta.context["puede_revisar_banco"])
+        self.assertNotContains(respuesta, "data-cierre-id")
+
+    def test_historial_muestra_revision_banco_al_admin(self):
+        admin = get_user_model().objects.create_superuser(
+            username="admin_revision_historial", password="clave123"
+        )
+        self.client.force_login(admin)
+
+        respuesta = self.client.get(reverse("cuadre_caja:historial"))
+
+        self.assertTrue(respuesta.context["puede_revisar_banco"])
+        self.assertContains(respuesta, "data-cierre-id")
+
+    def test_cuadre_bloquea_confirmado_por_para_supervisor(self):
+        respuesta = self.client.get(
+            reverse("cuadre_caja:cerrar_caja", args=[self.caja_a.id])
+        )
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertTrue(respuesta.context["confirmado_por_bloqueado"])
+        self.assertTrue(respuesta.context["confirmado_por_requiere_clave"])
+        self.assertContains(respuesta, 'id="modal-clave-confirmado-por"')
+        self.assertContains(respuesta, 'id="clave-confirmado-por"')
+        self.assertContains(respuesta, "btn-desbloquear-linea")
+        self.assertNotContains(respuesta, 'id="panel-clave-confirmado-por"')
+
+    def test_cuadre_muestra_confirmado_por_habilitado_para_admin(self):
+        admin = get_user_model().objects.create_superuser(
+            username="admin_confirmado_por", password="clave123"
+        )
+        self.client.force_login(admin)
+
+        respuesta = self.client.get(
+            reverse("cuadre_caja:cerrar_caja", args=[self.caja_a.id])
+        )
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertFalse(respuesta.context["confirmado_por_bloqueado"])
+        self.assertFalse(respuesta.context["confirmado_por_requiere_clave"])
+        self.assertNotContains(respuesta, 'id="modal-clave-confirmado-por"')
+
+    def test_supervisor_en_todas_tambien_requiere_clave_confirmado_por(self):
+        supervisor = get_user_model().objects.create_user(
+            username="supervisor_confirmado_todas", password="clave123"
+        )
+        perfil = supervisor.perfilusuario
+        perfil.rol = "supervisor_cuadre_caja"
+        perfil.sucursal = None
+        perfil.save()
+        self.client.force_login(supervisor)
+
+        respuesta = self.client.get(
+            reverse("cuadre_caja:cerrar_caja", args=[self.caja_a.id])
+        )
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertTrue(respuesta.context["confirmado_por_bloqueado"])
+
+    def test_supervisor_en_todas_oculta_revision_banco(self):
+        supervisor = get_user_model().objects.create_user(
+            username="supervisor_revision_todas", password="clave123"
+        )
+        perfil = supervisor.perfilusuario
+        perfil.rol = "supervisor_cuadre_caja"
+        perfil.sucursal = None
+        perfil.save()
+        self.client.force_login(supervisor)
+
+        respuesta = self.client.get(reverse("cuadre_caja:historial"))
+
+        self.assertFalse(respuesta.context["puede_revisar_banco"])
+        self.assertNotContains(respuesta, "data-cierre-id")
+
     def test_reportes_no_incluye_otra_sucursal(self):
         respuesta = self.client.get(reverse("cuadre_caja:reportes"))
 
@@ -265,10 +368,39 @@ class SucursalAislamientoTests(TestCase):
 
         self.assertEqual(respuesta.status_code, 404)
 
-    def test_selector_de_sede_solo_para_admin(self):
+    def test_selector_de_sede_disponible_para_supervisores(self):
+        respuesta = self.client.get(reverse("cuadre_caja:seleccionar_sucursal"))
+
+        self.assertEqual(respuesta.status_code, 200)
+        sedes = {sucursal.id for sucursal in respuesta.context["sucursales"]}
+        self.assertTrue({self.sucursal_a.id, self.sucursal_b.id} <= sedes)
+
+    def test_selector_de_sede_no_disponible_para_rol_normal(self):
+        usuario = get_user_model().objects.create_user(
+            username="cuadre_normal_selector", password="clave123"
+        )
+        perfil = usuario.perfilusuario
+        perfil.rol = "cuadre_caja"
+        perfil.sucursal = self.sucursal_a
+        perfil.save()
+        self.client.force_login(usuario)
+
         respuesta = self.client.get(reverse("cuadre_caja:seleccionar_sucursal"))
 
         self.assertRedirects(respuesta, reverse("cuadre_caja:index"))
+
+    def test_supervisor_opera_caja_de_otra_sede_al_seleccionarla(self):
+        respuesta = self.client.post(
+            reverse("cuadre_caja:seleccionar_sucursal"),
+            {"accion": "seleccionar", "sucursal": self.sucursal_b.id},
+        )
+        self.assertRedirects(respuesta, reverse("cuadre_caja:index"))
+
+        respuesta = self.client.get(
+            reverse("cuadre_caja:cerrar_caja", args=[self.caja_b.id])
+        )
+
+        self.assertEqual(respuesta.status_code, 200)
 
     def test_admin_ve_selector_con_sus_sedes(self):
         admin = get_user_model().objects.create_superuser(
@@ -330,6 +462,15 @@ class SucursalAislamientoTests(TestCase):
         )
 
     def test_sesion_de_sede_ignorada_para_usuario_normal(self):
+        usuario = get_user_model().objects.create_user(
+            username="cuadre_normal_sesion", password="clave123"
+        )
+        perfil = usuario.perfilusuario
+        perfil.rol = "cuadre_caja"
+        perfil.sucursal = self.sucursal_a
+        perfil.save()
+        self.client.force_login(usuario)
+
         session = self.client.session
         session["cuadre_sucursal_id"] = self.sucursal_b.id
         session.save()
@@ -359,6 +500,32 @@ class SucursalAislamientoTests(TestCase):
         self.assertEqual(respuesta.status_code, 200)
         self.assertTrue(respuesta.context["sin_sucursal"])
         self.assertEqual(len(respuesta.context["departamentos"]), 0)
+
+    def test_supervisor_sin_sucursal_ve_todas_las_sedes(self):
+        supervisor = get_user_model().objects.create_user(
+            username="supervisor_todas_sedes", password="clave123"
+        )
+        perfil = supervisor.perfilusuario
+        perfil.rol = "supervisor_cuadre_caja"
+        perfil.sucursal = None
+        perfil.save()
+        self.client.force_login(supervisor)
+
+        respuesta = self.client.get(reverse("cuadre_caja:index"))
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertFalse(respuesta.context["sin_sucursal"])
+        departamentos = {
+            item["departamento"].id for item in respuesta.context["departamentos"]
+        }
+        self.assertTrue(
+            {self.departamento.id, self.departamento_b.id} <= departamentos
+        )
+
+        respuesta = self.client.get(
+            reverse("cuadre_caja:cerrar_caja", args=[self.caja_b.id])
+        )
+        self.assertEqual(respuesta.status_code, 200)
 
 
 class GestionSucursalesSoloSoporteTests(TestCase):

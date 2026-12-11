@@ -326,5 +326,16 @@ class PerfilUsuarioForm(forms.ModelForm):
             'direccion': forms.Textarea(attrs={'class': 'form-control', 'rows': 3}),
         }
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['sucursal'].required = False
+        self.fields['sucursal'].empty_label = 'Todas las sucursales'
+        self.fields['sucursal'].help_text = (
+            'Admin, Soporte y Supervisores ven todas las sucursales. '
+            'Un supervisor en «Todas las sucursales» trabaja con los mismos '
+            'permisos que Admin y Soporte. Los demás roles solo verán la '
+            'sucursal que tengan asignada y, sin sucursal, no verán datos.'
+        )
+
 class ImportarArchivoForm(forms.Form):
     archivo = forms.FileField(label="Selecciona un archivo Excel (.xlsx) o CSV (.csv/txt)", widget=forms.FileInput(attrs={'class': 'form-control', 'accept': '.xlsx, .xls, .csv, .txt'}))

@@ -3,8 +3,89 @@ from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
 from django.urls import reverse
 
-from .forms import MovimientosInventarioForm
+from .forms import MovimientosInventarioForm, PerfilUsuarioForm
 from .models import Inventario, MovimientosInventario, Proveedor
+
+
+class PerfilUsuarioFormSucursalTests(TestCase):
+    """El formulario de usuario permite dejar «Todas las sucursales»."""
+
+    def test_incluye_la_opcion_todas_las_sucursales(self):
+        form = PerfilUsuarioForm()
+
+        self.assertEqual(
+            dict(form.fields["sucursal"].choices)[""],
+            "Todas las sucursales",
+        )
+
+    def test_guarda_todas_las_sucursales_como_sin_sucursal(self):
+        form = PerfilUsuarioForm(
+            data={
+                "cedula": "",
+                "rol": "admin",
+                "sucursal": "",
+                "telefono": "",
+                "direccion": "",
+            }
+        )
+
+        self.assertTrue(form.is_valid(), form.errors)
+        perfil = form.save(commit=False)
+        self.assertIsNone(perfil.sucursal)
+
+    def test_la_pagina_de_usuario_muestra_la_opcion(self):
+        usuario = get_user_model().objects.create_user(
+            username="soporte_formulario", password="clave123"
+        )
+        usuario.perfilusuario.rol = "soporte"
+        usuario.perfilusuario.save()
+        self.client.force_login(usuario)
+
+        respuesta = self.client.get(reverse("usuarios.crear"))
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, "Todas las sucursales")
+
+
+
+class UsuariosIndexSucursalTests(TestCase):
+    """El listado de usuarios muestra la sucursal asignada."""
+
+    def test_listado_muestra_la_sucursal_de_cada_usuario(self):
+        from cuadre_caja.models import Sucursal
+
+        sucursal = Sucursal.objects.create(nombre="Sede Centro")
+        soporte = get_user_model().objects.create_user(
+            username="soporte_index", password="clave123"
+        )
+        soporte.perfilusuario.rol = "soporte"
+        soporte.perfilusuario.save()
+        usuario = get_user_model().objects.create_user(
+            username="usuario_sede", password="clave123"
+        )
+        usuario.perfilusuario.rol = "cuadre_caja"
+        usuario.perfilusuario.sucursal = sucursal
+        usuario.perfilusuario.save()
+        self.client.force_login(soporte)
+
+        respuesta = self.client.get(reverse("usuarios.index"))
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, "Sucursal")
+        self.assertContains(respuesta, "Sede Centro")
+
+    def test_listado_indica_cuando_el_usuario_ve_todas(self):
+        soporte = get_user_model().objects.create_user(
+            username="soporte_todas", password="clave123"
+        )
+        soporte.perfilusuario.rol = "soporte"
+        soporte.perfilusuario.save()
+        self.client.force_login(soporte)
+
+        respuesta = self.client.get(reverse("usuarios.index"))
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, ">Todas</span>")
 
 
 class BaseInventarioTest(TestCase):

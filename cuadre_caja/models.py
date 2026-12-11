@@ -39,6 +39,8 @@ class Departamento(models.Model):
     sucursal = models.ForeignKey(
         Sucursal,
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
         related_name="departamentos",
         verbose_name="Sucursal",
     )
@@ -74,6 +76,8 @@ class Caja(models.Model):
     sucursal = models.ForeignKey(
         Sucursal,
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
         related_name="cajas",
         verbose_name="Sucursal",
     )
@@ -99,7 +103,9 @@ class Caja(models.Model):
         ]
 
     def __str__(self):
-        return f"{self.sucursal.nombre} - {self.departamento.nombre} - {self.nombre}"
+        if self.sucursal_id:
+            return f"{self.sucursal.nombre} - {self.departamento.nombre} - {self.nombre}"
+        return f"{self.departamento.nombre} - {self.nombre}"
 
 
 class TurnoChoices(models.TextChoices):
@@ -641,6 +647,51 @@ class EgresoGeneral(models.Model):
         if self.monto and self.tasa_dia:
             return (self.monto / self.tasa_dia).quantize(Decimal("0.01"))
         return None
+
+
+class ModificacionEgresoGeneral(models.Model):
+    """Auditoría de cada modificación hecha a un egreso independiente.
+
+    Guarda quién modificó el registro, cuándo, por qué y el detalle de los
+    valores que cambiaron. Es append-only: nunca se edita ni se elimina desde
+    la aplicación.
+    """
+
+    egreso = models.ForeignKey(
+        EgresoGeneral,
+        on_delete=models.CASCADE,
+        related_name="modificaciones",
+        verbose_name="Egreso",
+    )
+    usuario = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="modificaciones_egresos",
+        verbose_name="Usuario",
+    )
+    motivo = models.CharField(
+        max_length=300,
+        verbose_name="Motivo de la modificación",
+    )
+    detalle = models.TextField(
+        blank=True,
+        default="",
+        verbose_name="Detalle de los cambios",
+    )
+    fecha = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name="Fecha de la modificación",
+    )
+
+    class Meta:
+        ordering = ["-fecha", "-id"]
+        verbose_name = "Modificación de egreso"
+        verbose_name_plural = "Modificaciones de egresos"
+
+    def __str__(self):
+        return f"{self.egreso_id} - {self.motivo}"
 
 
 class CierreTransaccion(models.Model):

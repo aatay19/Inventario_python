@@ -37,7 +37,7 @@ from .models import (
     TipoAjusteChoices,
     TipoSalidaChoices,
 )
-from .permissions import es_supervisor_o_superior
+from .permissions import es_supervisor_o_superior, tiene_facultades_admin
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Excepciones de dominio
@@ -111,8 +111,8 @@ def _acotar(valor: Decimal) -> Decimal:
 
 
 def _es_admin_o_soporte(usuario: User) -> bool:
-    rol = getattr(getattr(usuario, "perfilusuario", None), "rol", "") or ""
-    return bool(usuario.is_superuser) or rol.lower() in {"admin", "soporte"}
+    """Admin, soporte y supervisores en «Todas las sucursales»."""
+    return tiene_facultades_admin(usuario)
 
 
 def _validar_sesion_abierta(cierre: CierreCaja) -> None:
@@ -182,6 +182,16 @@ def _clave_confirmacion_egreso(tipo, banco, moneda, monto, referencia):
     )
 
 
+def clave_confirmacion_transaccion(metodo_pago, banco, monto, ref):
+    """Clave de contenido de una transacción (para desbloqueos por línea)."""
+    return _clave_confirmacion_transaccion(metodo_pago, banco, monto, ref)
+
+
+def clave_confirmacion_egreso(tipo, banco, moneda, monto, referencia):
+    """Clave de contenido de un movimiento de caja."""
+    return _clave_confirmacion_egreso(tipo, banco, moneda, monto, referencia)
+
+
 def _confirmaciones_transacciones(cierre: CierreCaja) -> dict:
     """Confirmaciones actuales de las transacciones, por clave de contenido."""
     mapa = {}
@@ -245,6 +255,17 @@ def _confirmacion_preservada(metodo_pago, confirmado_banco, confirmado_por):
     return banco, (confirmado_por or "").strip()[:100]
 
 
+def _habilitado_por_fila(valor) -> bool:
+    """Normaliza la marca de desbloqueo por línea que envía el formulario.
+
+    Ausente se considera habilitada para no romper llamadas antiguas al
+    servicio; solo ``0``/``false``/``no`` bloquean esa fila concreta.
+    """
+    return str(valor if valor is not None else "1").strip().lower() not in {
+        "", "0", "false", "no", "off",
+    }
+
+
 # ??????????????????????????????????????????????????????????????????????????????
 # Servicio: sesión de caja (CierreCaja en estado ABIERTA)
 # ??????????????????????????????????????????????????????????????????????????????
@@ -302,6 +323,7 @@ def registrar_movimiento_sesion(
     movimientos: list | None = None,
     transacciones: list[dict] | None = None,
     revision_cliente: int | None = None,
+    puede_editar_confirmado_por: bool | None = None,
 ) -> CierreCaja:
     """Guarda parcialmente el avance de una sesión abierta.
 
@@ -315,6 +337,8 @@ def registrar_movimiento_sesion(
     """
     with transaction.atomic():
         caja_bloqueada = Caja.objects.select_for_update().get(pk=caja.pk)
+        if puede_editar_confirmado_por is None:
+            puede_editar_confirmado_por = es_supervisor_o_superior(usuario)
         cierre, creado = CierreCaja.objects.select_for_update().get_or_create(
             caja=caja_bloqueada,
             fecha=fecha,
@@ -342,20 +366,16 @@ def registrar_movimiento_sesion(
         cierre.save()
 
         if transacciones is not None:
-            # Solo admin/soporte pueden cambiar la confirmación del banco. El
-            # resto de perfiles la conserva; las supervisoras sí pueden seguir
-            # editando el nombre "confirmado por".
-            confirmaciones_previas = (
-                None
-                if _es_admin_o_soporte(usuario)
-                else _confirmaciones_transacciones(cierre)
-            )
+            # El estado del banco solo lo cambian admin/soporte; el resto de
+            # perfiles lo conserva. Las supervisoras editan el nombre
+            # "confirmado por" línea por línea tras desbloquearla con su clave.
             _reemplazar_transacciones(
                 cierre,
                 transacciones,
                 usuario,
-                confirmaciones_previas,
-                conservar_confirmado_por=not es_supervisor_o_superior(usuario),
+                _confirmaciones_transacciones(cierre),
+                conservar_confirmado_por=not puede_editar_confirmado_por,
+                restaurar_confirmado_banco=not _es_admin_o_soporte(usuario),
             )
         if movimientos is not None:
             # El estado del banco solo lo cambia la revisión de banco, así que
@@ -366,7 +386,7 @@ def registrar_movimiento_sesion(
                 movimientos,
                 usuario,
                 _confirmaciones_egresos(cierre),
-                conservar_confirmado_por=not es_supervisor_o_superior(usuario),
+                conservar_confirmado_por=not puede_editar_confirmado_por,
             )
         if novedades is not None:
             _reemplazar_novedades(cierre, novedades, usuario)
@@ -381,6 +401,7 @@ def _reemplazar_transacciones(
     usuario: User,
     confirmaciones_previas: dict | None = None,
     conservar_confirmado_por: bool = True,
+    restaurar_confirmado_banco: bool = True,
 ) -> None:
     cierre.transacciones.all().delete()
     nuevas = []
@@ -397,18 +418,25 @@ def _reemplazar_transacciones(
         ref = str(item.get("ref") or "")[:100]
         notas = str(item.get("notas") or "")[:255]
         if confirmaciones_previas is not None:
-            # Perfil sin permiso de confirmar: se ignora el estado enviado y se
-            # restaura el que ya estaba guardado para esa fila. El nombre
-            # "confirmado por" solo se conserva si tampoco puede editarlo.
+            # El estado "Confirmado" del banco solo lo editan admin/soporte; el
+            # nombre "confirmado por" se conserva si el perfil no puede editarlo
+            # o si esa línea concreta sigue bloqueada para una supervisora.
             clave = _clave_confirmacion_transaccion(metodo, banco, monto, ref)
-            confirmado_banco, confirmado_por_previo = _confirmacion_preservada(
+            banco_previo, confirmado_por_previo = _confirmacion_preservada(
                 metodo, *confirmaciones_previas.get(clave, ("", ""))
             )
-            confirmado_por = (
-                confirmado_por_previo
-                if conservar_confirmado_por
-                else str(item.get("confirmado_por") or "").strip()[:100]
-            )
+            if restaurar_confirmado_banco:
+                confirmado_banco = banco_previo
+            else:
+                confirmado_banco = _confirmacion_preservada(
+                    metodo, item.get("confirmado_banco"), ""
+                )[0]
+            if conservar_confirmado_por or not _habilitado_por_fila(
+                item.get("confirmado_por_habilitado", True)
+            ):
+                confirmado_por = confirmado_por_previo
+            else:
+                confirmado_por = str(item.get("confirmado_por") or "").strip()[:100]
         else:
             confirmado_por = str(item.get("confirmado_por") or "").strip()[:100]
             confirmado_banco = _confirmacion_preservada(
@@ -472,7 +500,13 @@ def _reemplazar_egresos(
                 clave, ("", "")
             )
             confirmado_banco = banco_previo
-            if conservar_confirmado_por or "confirmado_por" not in item:
+            if (
+                conservar_confirmado_por
+                or "confirmado_por" not in item
+                or not _habilitado_por_fila(
+                    item.get("confirmado_por_habilitado", True)
+                )
+            ):
                 confirmado_por = por_previo
         nuevos.append(
             EgresoCierre(
@@ -532,6 +566,9 @@ def cerrar_sesion_caja(
     transacciones_formset,
     imagenes_formset,
     novedades_iniciales: list | None = None,
+    puede_editar_confirmado_por: bool | None = None,
+    transacciones_confirmado_por_habilitadas: set | None = None,
+    egresos_confirmado_por_habilitadas: set | None = None,
 ) -> CierreCaja:
     """Cierra una sesión ABIERTA de forma atómica y guarda el snapshot final.
 
@@ -565,12 +602,18 @@ def cerrar_sesion_caja(
 
         # La confirmación del banco solo la cambian admin/soporte. Al cerrar se
         # reemplazan todas las filas, así que se guarda la confirmación vigente
-        # para restaurarla después. Las supervisoras sí pueden editar el nombre
-        # "confirmado por"; la cajera no puede tocar ninguna de las dos.
-        preservar_confirmaciones = not _es_admin_o_soporte(usuario)
-        puede_editar_confirmado_por = es_supervisor_o_superior(usuario)
+        # para restaurarla después. Las supervisoras pueden editar el nombre
+        # "confirmado por" solo después de habilitarlo con su clave; la cajera
+        # no puede tocar ninguna de las dos.
+        es_admin = _es_admin_o_soporte(usuario)
+        if puede_editar_confirmado_por is None:
+            puede_editar_confirmado_por = es_supervisor_o_superior(usuario)
+        preservar_confirmado_por = not puede_editar_confirmado_por
+        restringir_por_linea = transacciones_confirmado_por_habilitadas is not None
         confirmaciones_tx = (
-            _confirmaciones_transacciones(cierre) if preservar_confirmaciones else {}
+            _confirmaciones_transacciones(cierre)
+            if (not es_admin) or preservar_confirmado_por or restringir_por_linea
+            else {}
         )
         confirmaciones_egresos = _confirmaciones_egresos(cierre)
 
@@ -602,7 +645,10 @@ def cerrar_sesion_caja(
         # guarda siempre desde el formulario.
         egresos_guardados = list(cierre.egresos.all())
         campos_restaurados = ["confirmado_banco"]
-        if not puede_editar_confirmado_por:
+        if (
+            not puede_editar_confirmado_por
+            or egresos_confirmado_por_habilitadas is not None
+        ):
             campos_restaurados.append("confirmado_por")
         for egreso in egresos_guardados:
             clave = _clave_confirmacion_egreso(
@@ -611,6 +657,11 @@ def cerrar_sesion_caja(
             banco_previo, por_previo = confirmaciones_egresos.get(clave, ("", ""))
             egreso.confirmado_banco = banco_previo
             if not puede_editar_confirmado_por:
+                egreso.confirmado_por = por_previo
+            elif (
+                egresos_confirmado_por_habilitadas is not None
+                and clave not in egresos_confirmado_por_habilitadas
+            ):
                 egreso.confirmado_por = por_previo
         if egresos_guardados:
             EgresoCierre.objects.bulk_update(
@@ -624,7 +675,7 @@ def cerrar_sesion_caja(
         for transaccion in guardadas:
             transaccion.cierre = cierre
             transaccion.creado_por = usuario
-            if preservar_confirmaciones:
+            if (not es_admin) or preservar_confirmado_por or restringir_por_linea:
                 clave = _clave_confirmacion_transaccion(
                     transaccion.metodo_pago,
                     transaccion.banco,
@@ -635,8 +686,12 @@ def cerrar_sesion_caja(
                     transaccion.metodo_pago,
                     *confirmaciones_tx.get(clave, ("", "")),
                 )
-                transaccion.confirmado_banco = banco_previo
-                if not puede_editar_confirmado_por:
+                if not es_admin:
+                    transaccion.confirmado_banco = banco_previo
+                if preservar_confirmado_por or (
+                    transacciones_confirmado_por_habilitadas is not None
+                    and clave not in transacciones_confirmado_por_habilitadas
+                ):
                     transaccion.confirmado_por = por_previo
             nuevas.append(transaccion)
         if nuevas:
