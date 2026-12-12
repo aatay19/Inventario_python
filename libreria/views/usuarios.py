@@ -1,5 +1,6 @@
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required, user_passes_test
+from django.views.decorators.http import require_POST
 from django.db.models import Q
 from django.contrib import messages
 from django.core.paginator import Paginator
@@ -74,6 +75,24 @@ def usuarios_eliminar(request, id):
     perfil.user.delete()
     messages.success(request, 'Usuario eliminado exitosamente.')
     return redirect('usuarios.index')
+
+
+@login_required
+@user_passes_test(es_soporte_gestion, login_url='index')
+@require_POST
+def usuarios_toggle_activo(request, id):
+    """Habilita o deshabilita el acceso de un usuario sin borrar su historial."""
+    perfil = get_object_or_404(PerfilUsuario.objects.select_related('user'), id=id)
+    target_user = perfil.user
+    if target_user.pk == request.user.pk:
+        messages.error(request, 'No puedes deshabilitar tu propio usuario.')
+        return redirect('usuarios.index')
+
+    target_user.is_active = not target_user.is_active
+    target_user.save(update_fields=['is_active'])
+    estado_txt = 'habilitado' if target_user.is_active else 'deshabilitado'
+    messages.success(request, f'Usuario "{target_user.username}" {estado_txt} correctamente.')
+    return redirect(request.POST.get('next') or 'usuarios.index')
 
 
 @login_required

@@ -9,6 +9,13 @@ class Sucursal(models.Model):
     """Local físico de la empresa (tienda/sucursal)."""
 
     nombre = models.CharField(max_length=80, unique=True, verbose_name="Nombre")
+    codigo = models.CharField(
+        max_length=10,
+        unique=True,
+        blank=True,
+        verbose_name="Código",
+        help_text="Identificador corto y estable por sede (por ejemplo S01).",
+    )
     direccion = models.CharField(
         max_length=200, blank=True, default="", verbose_name="Dirección"
     )
@@ -23,10 +30,22 @@ class Sucursal(models.Model):
     def __str__(self):
         return self.nombre
 
-    @property
-    def codigo(self):
-        """Identificador corto y estable para ordenar y referenciar la sede."""
-        return f"S{self.pk:02d}" if self.pk else "S--"
+    @staticmethod
+    def _codigo_libre() -> str:
+        """Devuelve el primer código ``S01``, ``S02``… que no esté en uso."""
+        usados = set(
+            Sucursal.objects.exclude(codigo="").values_list("codigo", flat=True)
+        )
+        numero = 1
+        while f"S{numero:02d}" in usados:
+            numero += 1
+        return f"S{numero:02d}"
+
+    def save(self, *args, **kwargs):
+        if not (self.codigo or "").strip():
+            self.codigo = self._codigo_libre()
+        self.codigo = self.codigo.strip().upper()
+        super().save(*args, **kwargs)
 
 
 class Departamento(models.Model):

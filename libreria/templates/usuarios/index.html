@@ -39,6 +39,7 @@
                             <th>Cédula</th>
                             <th>Rol</th>
                             <th>Sucursal</th>
+                            <th>Estado</th>
                             <th>Dirección</th>
                             <th>Número</th>
                             <th>Acciones</th>
@@ -89,10 +90,33 @@
                                     <span class="badge bg-dark">Todas</span>
                                 {% endif %}
                             </td>
+                            <td>
+                                {% if usuario.user.is_active %}
+                                    <span class="badge bg-success-subtle text-success border border-success-subtle">Activo</span>
+                                {% else %}
+                                    <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Deshabilitado</span>
+                                {% endif %}
+                            </td>
                             <td>{{ usuario.direccion }}</td>
                             <td>{{ usuario.telefono }}</td>
                             <td class="text-nowrap">
                                 <a href="{% url 'usuarios.editar' usuario.id %}" class="btn btn-outline-warning btn-sm" title="Editar"><i class="fas fa-edit"></i></a>
+                                {% if usuario.user_id != user.id %}
+                                <form method="post" action="{% url 'usuarios.toggle_activo' usuario.id %}" class="d-inline"
+                                      onsubmit="return confirm('{% if usuario.user.is_active %}¿Estás seguro de deshabilitar este usuario? No podrá iniciar sesión.{% else %}¿Deseas habilitar nuevamente este usuario?{% endif %}');">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                    {% if usuario.user.is_active %}
+                                    <button type="submit" class="btn btn-outline-secondary btn-sm" title="Deshabilitar usuario">
+                                        <i class="fas fa-user-slash"></i>
+                                    </button>
+                                    {% else %}
+                                    <button type="submit" class="btn btn-outline-success btn-sm" title="Habilitar usuario">
+                                        <i class="fas fa-user-check"></i>
+                                    </button>
+                                    {% endif %}
+                                </form>
+                                {% endif %}
                                 {% if user.perfilusuario.rol|lower != 'admin' %}
                                 <a href="{% url 'usuarios.eliminar' usuario.id %}" class="btn btn-outline-danger btn-sm" title="Eliminar" onclick="return confirm('¿Estás seguro de eliminar este usuario?');"><i class="fas fa-trash-alt"></i></a>
                                 {% endif %}
@@ -100,7 +124,7 @@
                         </tr>
                         {% empty %}
                         <tr>
-                            <td colspan="7" class="text-center">No hay usuarios registrados que coincidan con la búsqueda.</td>
+                            <td colspan="8" class="text-center">No hay usuarios registrados que coincidan con la búsqueda.</td>
                         </tr>
                         {% endfor %}
                     </tbody>

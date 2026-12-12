@@ -21,9 +21,9 @@ class CajaInline(admin.TabularInline):
 
 @admin.register(Sucursal)
 class SucursalAdmin(admin.ModelAdmin):
-    list_display = ("nombre", "direccion", "orden", "activo")
+    list_display = ("codigo", "nombre", "direccion", "orden", "activo")
     list_editable = ("orden", "activo")
-    search_fields = ("nombre", "direccion")
+    search_fields = ("codigo", "nombre", "direccion")
 
 
 @admin.register(Departamento)

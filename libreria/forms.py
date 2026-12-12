@@ -315,6 +315,24 @@ class UserForm(forms.ModelForm):
         return user
 
 class PerfilUsuarioForm(forms.ModelForm):
+    ROLES_CLAVE_CONFIRMACION_OBLIGATORIA = {'supervisor_caja', 'supervisor_cuadre_caja'}
+
+    clave_confirmacion = forms.CharField(
+        label='Clave de confirmación (Cuadre de Caja)',
+        required=False,
+        widget=forms.PasswordInput(
+            attrs={
+                'class': 'form-control',
+                'autocomplete': 'new-password',
+                'placeholder': 'Clave para confirmar en Cuadre de Caja',
+            }
+        ),
+        help_text=(
+            'Obligatoria si el rol es Supervisor de Caja o Supervisor Cuadre Caja. '
+            'Déjala en blanco al editar si no deseas cambiarla.'
+        ),
+    )
+
     class Meta:
         model = PerfilUsuario
         fields = ['cedula', 'rol', 'sucursal', 'telefono', 'direccion']
@@ -336,6 +354,29 @@ class PerfilUsuarioForm(forms.ModelForm):
             'permisos que Admin y Soporte. Los demás roles solo verán la '
             'sucursal que tengan asignada y, sin sucursal, no verán datos.'
         )
+
+    def clean(self):
+        cleaned_data = super().clean()
+        rol = (cleaned_data.get('rol') or '').strip().lower()
+        clave = (cleaned_data.get('clave_confirmacion') or '').strip()
+        ya_tiene_clave = bool(
+            self.instance and self.instance.pk and self.instance.clave_confirmacion
+        )
+        if rol in self.ROLES_CLAVE_CONFIRMACION_OBLIGATORIA and not clave and not ya_tiene_clave:
+            self.add_error(
+                'clave_confirmacion',
+                'Debe asignar una clave de confirmación para el rol Supervisor de Caja.',
+            )
+        return cleaned_data
+
+    def save(self, commit=True):
+        perfil = super().save(commit=False)
+        clave = (self.cleaned_data.get('clave_confirmacion') or '').strip()
+        if clave:
+            perfil.set_clave_confirmacion(clave)
+        if commit:
+            perfil.save()
+        return perfil
 
 class ImportarArchivoForm(forms.Form):
     archivo = forms.FileField(label="Selecciona un archivo Excel (.xlsx) o CSV (.csv/txt)", widget=forms.FileInput(attrs={'class': 'form-control', 'accept': '.xlsx, .xls, .csv, .txt'}))

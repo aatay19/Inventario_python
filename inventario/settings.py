@@ -87,6 +87,9 @@ DATABASES = {
         "PASSWORD": 'A30205683.',
         "PORT": '3306',
         "HOST": 'localhost',
+        "OPTIONS": {
+            "init_command": "SET default_storage_engine=INNODB",
+        },
 
     }
 }

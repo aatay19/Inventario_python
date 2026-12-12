@@ -201,12 +201,12 @@
             </div>
             <div class="modal-body">
                 <p class="small text-muted mb-3">
-                    Ingresa tu contraseña de inicio de sesión para habilitar la
+                    Ingresa tu clave de confirmación para habilitar la
                     selección de quién confirmó <strong>solo en esta línea</strong>.
                 </p>
-                <label class="form-label small mb-1" for="clave-confirmado-por">Contraseña</label>
+                <label class="form-label small mb-1" for="clave-confirmado-por">Clave de confirmación</label>
                 <input type="password" class="form-control" id="clave-confirmado-por"
-                    autocomplete="current-password">
+                    autocomplete="off">
                 <div class="small text-danger mt-2 d-none" id="error-clave-confirmado-por"></div>
             </div>
             <div class="modal-footer">
@@ -2679,7 +2679,7 @@
                 }
                 const clave = inputClaveConfirmado.value || '';
                 if (!clave.trim()) {
-                    mostrarErrorClave('Ingresa tu contraseña.');
+                    mostrarErrorClave('Ingresa tu clave de confirmación.');
                     inputClaveConfirmado.focus();
                     return;
                 }

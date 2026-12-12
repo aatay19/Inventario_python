@@ -283,6 +283,64 @@
                 {% endif %}
             {% endif %}
         </div>
+
+        {% if puede_ajustar_codigos %}
+        <div class="text-center mt-3">
+            <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-3"
+                data-bs-toggle="modal" data-bs-target="#modal-codigos-sedes">
+                <i class="bi bi-upc-scan me-1"></i>Ajustar códigos de sedes
+            </button>
+        </div>
+
+        <div class="modal fade" id="modal-codigos-sedes" tabindex="-1"
+            aria-labelledby="titulo-codigos-sedes" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered">
+                <div class="modal-content">
+                    <form method="post" action="{% url 'cuadre_caja:ajustar_codigos_sucursales' %}">
+                        {% csrf_token %}
+                        <div class="modal-header">
+                            <h5 class="modal-title" id="titulo-codigos-sedes">
+                                <i class="bi bi-upc-scan me-1"></i>Códigos de las sedes
+                            </h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal"
+                                aria-label="Cerrar"></button>
+                        </div>
+                        <div class="modal-body">
+                            <p class="small text-muted mb-3">
+                                Ajusta el código corto con el que se identifica cada sede.
+                                El nombre no cambia. Ejemplo: <strong>S01</strong>,
+                                <strong>SEDE-02</strong>.
+                            </p>
+                            {% for sucursal in sucursales_todas %}
+                            <div class="mb-2">
+                                <label class="form-label small fw-semibold mb-1"
+                                    for="codigo-sede-{{ sucursal.id }}">
+                                    {{ sucursal.nombre }}
+                                    {% if not sucursal.activo %}
+                                    <span class="badge bg-secondary ms-1">Inactiva</span>
+                                    {% endif %}
+                                </label>
+                                <input type="text" class="form-control text-uppercase"
+                                    id="codigo-sede-{{ sucursal.id }}"
+                                    name="codigo_{{ sucursal.id }}"
+                                    value="{{ sucursal.codigo }}" maxlength="10" required>
+                            </div>
+                            {% empty %}
+                            <p class="text-muted small mb-0">Aún no hay sedes registradas.</p>
+                            {% endfor %}
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-outline-secondary"
+                                data-bs-dismiss="modal">Cancelar</button>
+                            <button type="submit" class="btn btn-primary">
+                                <i class="bi bi-check2 me-1"></i>Guardar códigos
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+        {% endif %}
     </div>
 
     <footer>

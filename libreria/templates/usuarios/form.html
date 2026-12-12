@@ -42,3 +42,22 @@
         <button type="submit" class="btn btn-success"><i class="bi bi-save"></i> Guardar Usuario</button>
     </div>
 </form>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const rolSelect = document.getElementById('id_rol');
+    const claveInput = document.getElementById('id_clave_confirmacion');
+    if (!rolSelect || !claveInput) return;
+
+    const yaTieneClave = {% if perfil_form.instance.pk and perfil_form.instance.clave_confirmacion %}true{% else %}false{% endif %};
+    const rolesObligatorios = new Set(['supervisor_caja', 'supervisor_cuadre_caja']);
+
+    function actualizarRequerido() {
+        const esObligatorio = rolesObligatorios.has((rolSelect.value || '').toLowerCase()) && !yaTieneClave;
+        claveInput.required = esObligatorio;
+    }
+
+    rolSelect.addEventListener('change', actualizarRequerido);
+    actualizarRequerido();
+});
+</script>

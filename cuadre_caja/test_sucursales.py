@@ -546,10 +546,11 @@ class GestionSucursalesSoloSoporteTests(TestCase):
         respuesta = self.client.get(reverse("usuarios.sucursales"))
         self.assertEqual(respuesta.status_code, 200)
 
-        for nombre in ("Sede Norte", "Sede Sur"):
+        for nombre, codigo in (("Sede Norte", "NORTE"), ("Sede Sur", "SUR")):
             alta = self.client.post(
                 reverse("usuarios.sucursales"),
                 {
+                    "codigo": codigo,
                     "nombre": nombre,
                     "direccion": "",
                     "orden": 0,
@@ -680,4 +681,148 @@ class DepartamentosPorSucursalTests(TestCase):
             2,
         )
         self.assertEqual(caja_a.nombre, caja_b.nombre)
+
+
+class AjustarCodigosSucursalesTests(TestCase):
+    """Admin, soporte y superusuario pueden ajustar los códigos de las sedes."""
+
+    def setUp(self):
+        self.sede_1 = Sucursal.objects.create(
+            nombre="Sede 01", codigo="T01"
+        )
+        self.sede_2 = Sucursal.objects.create(
+            nombre="Sede 02", codigo="T02"
+        )
+
+        self.admin = get_user_model().objects.create_user(
+            username="admin_codigos", password="clave123"
+        )
+        self.admin.perfilusuario.rol = "admin"
+        self.admin.perfilusuario.save()
+
+        self.soporte = get_user_model().objects.create_user(
+            username="soporte_codigos", password="clave123"
+        )
+        self.soporte.perfilusuario.rol = "soporte"
+        self.soporte.perfilusuario.save()
+
+        self.supervisor = get_user_model().objects.create_user(
+            username="supervisor_codigos", password="clave123"
+        )
+        self.supervisor.perfilusuario.rol = "supervisor_cuadre_caja"
+        self.supervisor.perfilusuario.save()
+
+        self.url = reverse("cuadre_caja:ajustar_codigos_sucursales")
+
+    def _post_codigos(self, usuario, codigo_1, codigo_2):
+        self.client.force_login(usuario)
+        return self.client.post(
+            self.url,
+            {
+                f"codigo_{self.sede_1.id}": codigo_1,
+                f"codigo_{self.sede_2.id}": codigo_2,
+            },
+        )
+
+    def test_admin_puede_ajustar_los_codigos(self):
+        respuesta = self._post_codigos(self.admin, "C01", "c02")
+
+        self.assertRedirects(
+            respuesta, reverse("cuadre_caja:seleccionar_sucursal")
+        )
+        self.sede_1.refresh_from_db()
+        self.sede_2.refresh_from_db()
+        self.assertEqual(self.sede_1.codigo, "C01")
+        self.assertEqual(self.sede_2.codigo, "C02")
+
+    def test_soporte_puede_ajustar_los_codigos(self):
+        respuesta = self._post_codigos(self.soporte, "NORTE", "SUR")
+
+        self.assertRedirects(
+            respuesta, reverse("cuadre_caja:seleccionar_sucursal")
+        )
+        self.sede_1.refresh_from_db()
+        self.sede_2.refresh_from_db()
+        self.assertEqual(self.sede_1.codigo, "NORTE")
+        self.assertEqual(self.sede_2.codigo, "SUR")
+
+    def test_supervisor_no_puede_ajustar_los_codigos(self):
+        respuesta = self._post_codigos(self.supervisor, "X01", "X02")
+
+        self.assertRedirects(respuesta, reverse("cuadre_caja:index"))
+        self.sede_1.refresh_from_db()
+        self.sede_2.refresh_from_db()
+        self.assertEqual(self.sede_1.codigo, "T01")
+        self.assertEqual(self.sede_2.codigo, "T02")
+
+    def test_rechaza_codigos_repetidos(self):
+        respuesta = self._post_codigos(self.admin, "UNICO", "unico")
+
+        self.assertRedirects(
+            respuesta, reverse("cuadre_caja:seleccionar_sucursal")
+        )
+        self.sede_1.refresh_from_db()
+        self.sede_2.refresh_from_db()
+        self.assertEqual(self.sede_1.codigo, "T01")
+        self.assertEqual(self.sede_2.codigo, "T02")
+
+    def test_rechaza_codigos_vacios(self):
+        respuesta = self._post_codigos(self.admin, "C01", "   ")
+
+        self.assertRedirects(
+            respuesta, reverse("cuadre_caja:seleccionar_sucursal")
+        )
+        self.sede_1.refresh_from_db()
+        self.sede_2.refresh_from_db()
+        self.assertEqual(self.sede_1.codigo, "T01")
+        self.assertEqual(self.sede_2.codigo, "T02")
+
+    def test_rechaza_codigos_demasiado_largos(self):
+        respuesta = self._post_codigos(self.admin, "C01", "CODIGO-LARGO")
+
+        self.assertRedirects(
+            respuesta, reverse("cuadre_caja:seleccionar_sucursal")
+        )
+        self.sede_2.refresh_from_db()
+        self.assertEqual(self.sede_2.codigo, "T02")
+
+    def test_no_permite_repetir_un_codigo_de_otra_sede(self):
+        respuesta = self._post_codigos(self.admin, "C01", "C01")
+
+        self.assertRedirects(
+            respuesta, reverse("cuadre_caja:seleccionar_sucursal")
+        )
+        self.sede_1.refresh_from_db()
+        self.assertEqual(self.sede_1.codigo, "T01")
+
+    def test_sucursal_nueva_genera_codigo_automatico(self):
+        nueva = Sucursal.objects.create(nombre="Sede nueva")
+
+        self.assertTrue(nueva.codigo.startswith("S"))
+        self.assertNotIn(nueva.codigo, {"T01", "T02"})
+
+    def test_selector_muestra_el_panel_solo_a_admin_y_soporte(self):
+        self.client.force_login(self.admin)
+        respuesta = self.client.get(
+            reverse("cuadre_caja:seleccionar_sucursal")
+        )
+        self.assertTrue(respuesta.context["puede_ajustar_codigos"])
+        self.assertContains(respuesta, 'id="modal-codigos-sedes"')
+
+        self.client.force_login(self.supervisor)
+        respuesta = self.client.get(
+            reverse("cuadre_caja:seleccionar_sucursal")
+        )
+        self.assertFalse(respuesta.context["puede_ajustar_codigos"])
+        self.assertNotContains(respuesta, 'id="modal-codigos-sedes"')
+
+    def test_get_redirige_al_selector(self):
+        self.client.force_login(self.admin)
+
+        respuesta = self.client.get(self.url)
+
+        self.assertRedirects(
+            respuesta, reverse("cuadre_caja:seleccionar_sucursal")
+        )
+
 

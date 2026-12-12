@@ -231,8 +231,15 @@ class SucursalForm(forms.ModelForm):
 
     class Meta:
         model = Sucursal
-        fields = ["nombre", "direccion", "orden", "activo"]
+        fields = ["codigo", "nombre", "direccion", "orden", "activo"]
         widgets = {
+            "codigo": forms.TextInput(
+                attrs={
+                    "class": "form-control text-uppercase",
+                    "placeholder": "S01",
+                    "maxlength": "10",
+                }
+            ),
             "nombre": forms.TextInput(
                 attrs={
                     "class": "form-control",
@@ -250,6 +257,20 @@ class SucursalForm(forms.ModelForm):
             ),
             "activo": forms.CheckboxInput(attrs={"class": "form-check-input"}),
         }
+        error_messages = {
+            "codigo": {
+                "unique": "Ya existe una sede con ese código.",
+            },
+            "nombre": {
+                "unique": "Ya existe una sede con ese nombre.",
+            },
+        }
+
+    def clean_codigo(self):
+        codigo = "".join((self.cleaned_data.get("codigo") or "").split()).upper()
+        if not codigo:
+            raise forms.ValidationError("El código de la sede no puede quedar vacío.")
+        return codigo
 
 
 class CierreCajaForm(forms.ModelForm):

@@ -1,4 +1,5 @@
 from django.db import models
+from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.models import User
 from django.db.models.signals import post_save
 from django.dispatch import receiver
@@ -195,6 +196,25 @@ class PerfilUsuario(models.Model):
     )
     telefono = models.CharField(max_length=20, blank=True, verbose_name="Teléfono")
     direccion = models.TextField(blank=True, verbose_name="Dirección")
+    clave_confirmacion = models.CharField(
+        max_length=128,
+        blank=True,
+        default='',
+        verbose_name="Clave de confirmación (Cuadre de Caja)",
+    )
+
+    def set_clave_confirmacion(self, raw_clave):
+        """Guarda la clave de confirmación encriptada (o la limpia si viene vacía)."""
+        if raw_clave:
+            self.clave_confirmacion = make_password(raw_clave)
+        else:
+            self.clave_confirmacion = ''
+
+    def check_clave_confirmacion(self, raw_clave):
+        """Valida la clave de confirmación contra el hash almacenado."""
+        if not self.clave_confirmacion or not raw_clave:
+            return False
+        return check_password(raw_clave, self.clave_confirmacion)
 
     def __str__(self):
         return f"Perfil de {self.user.username}"

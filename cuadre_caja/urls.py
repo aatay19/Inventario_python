@@ -12,6 +12,11 @@ urlpatterns = [
         name="seleccionar_sucursal",
     ),
     path(
+        "sucursales/codigos/",
+        views.ajustar_codigos_sucursales,
+        name="ajustar_codigos_sucursales",
+    ),
+    path(
         "departamentos/nuevo/",
         views.departamento_crear,
         name="departamento_crear",

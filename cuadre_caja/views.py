@@ -488,10 +488,89 @@ def seleccionar_sucursal(request):
         "cuadre_caja/seleccionar_sucursal.html",
         {
             "sucursales": sucursales,
+            "sucursales_todas": Sucursal.objects.all().order_by("orden", "nombre"),
             "sucursal_actual": sucursal_activa(request.user),
             "ver_todas": ver_todas_sucursales(request.user),
+            "puede_ajustar_codigos": es_admin_o_soporte_estricto(request.user),
         },
     )
+
+
+@cuadre_caja_required
+def ajustar_codigos_sucursales(request):
+    """Ajusta el código corto de cada sede (admin, soporte y superusuario).
+
+    El código es el identificador estable que acompaña al nombre en todo el
+    sistema (``S01 · Principal``). Aquí se puede personalizar, por ejemplo a
+    ``SEDE-01``.
+    """
+    if not es_admin_o_soporte_estricto(request.user):
+        messages.error(
+            request, "No tienes permiso para ajustar los códigos de las sedes."
+        )
+        return redirect("cuadre_caja:index")
+    if request.method != "POST":
+        return redirect("cuadre_caja:seleccionar_sucursal")
+
+    sucursales = list(Sucursal.objects.all().order_by("orden", "nombre"))
+    propuestas = []
+    vistos = {}
+    errores = []
+
+    for sucursal in sucursales:
+        crudo = request.POST.get(f"codigo_{sucursal.pk}")
+        if crudo is None:
+            continue
+        codigo = "".join(str(crudo).split()).upper()
+        if not codigo:
+            errores.append(
+                f"El código de la sede {sucursal.nombre} no puede quedar vacío."
+            )
+            continue
+        if len(codigo) > 10:
+            errores.append(
+                f"El código de la sede {sucursal.nombre} supera los 10 caracteres."
+            )
+            continue
+        clave = codigo.casefold()
+        if clave in vistos:
+            errores.append(f"El código «{codigo}» está repetido.")
+            continue
+        vistos[clave] = sucursal
+        propuestas.append((sucursal, codigo))
+
+    if not errores:
+        for sucursal, codigo in propuestas:
+            repetido = (
+                Sucursal.objects.filter(codigo__iexact=codigo)
+                .exclude(pk=sucursal.pk)
+                .exists()
+            )
+            if repetido:
+                errores.append(f"Ya existe una sede con el código «{codigo}».")
+
+    if errores:
+        for error in errores:
+            messages.error(request, error)
+        return redirect("cuadre_caja:seleccionar_sucursal")
+
+    cambios = 0
+    with transaction.atomic():
+        for sucursal, codigo in propuestas:
+            if sucursal.codigo != codigo:
+                sucursal.codigo = codigo
+                sucursal.save(update_fields=["codigo"])
+                cambios += 1
+
+    if cambios:
+        messages.success(
+            request,
+            f"Se actualizaron {cambios} código{'s' if cambios != 1 else ''} "
+            "de sede.",
+        )
+    else:
+        messages.info(request, "No hubo cambios en los códigos de las sedes.")
+    return redirect("cuadre_caja:seleccionar_sucursal")
 
 
 @supervisor_required
@@ -1883,7 +1962,7 @@ def egresos(request):
         ),
     )
 
-    paginator = Paginator(registros, 20)
+    paginator = Paginator(registros, 10)
     pagina = paginator.get_page(request.GET.get("page"))
 
     return render(
@@ -2063,11 +2142,20 @@ def desbloquear_confirmado_por(request, caja_id):
     clave = request.POST.get("clave") or ""
     if not clave.strip():
         return JsonResponse(
-            {"ok": False, "error": "Ingresa tu contraseña."}, status=400
+            {"ok": False, "error": "Ingresa tu clave de confirmación."}, status=400
         )
-    if not request.user.check_password(clave):
+    perfil = getattr(request.user, "perfilusuario", None)
+    if not perfil or not perfil.clave_confirmacion:
         return JsonResponse(
-            {"ok": False, "error": "Contraseña incorrecta."}, status=400
+            {
+                "ok": False,
+                "error": "No tienes una clave de confirmación configurada. Solicita a Soporte configurarla en tu perfil.",
+            },
+            status=400,
+        )
+    if not perfil.check_clave_confirmacion(clave):
+        return JsonResponse(
+            {"ok": False, "error": "Clave de confirmación incorrecta."}, status=400
         )
     request.session[CLAVE_CONFIRMADO_POR_SESION] = True
     return JsonResponse({"ok": True})
