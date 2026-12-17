@@ -1005,6 +1005,8 @@ def _registrar_novedades(cierre: CierreCaja, usuario: User, eliminadas: list) ->
         NovedadCierre.objects.bulk_create(nuevas, batch_size=500)
 
 
+# --- CÁLCULO DE SUMAS Y RESTAS DEL CUADRE DE CAJA ---
+# Suma las transacciones por moneda (Bs y USD) y agrega fondo_caja_bs al total_bs.
 def _recalcular_totales(cierre: CierreCaja) -> None:
     """Recalcula total_bs y total_usd a partir de las transacciones vigentes.
 

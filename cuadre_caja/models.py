@@ -312,6 +312,16 @@ class CierreCaja(models.Model):
         """
         return self._total_egresos_por_tipo(TIPOS_QUE_SUMAN)
 
+    # --- CÁLCULO DE SUMAS Y RESTAS DEL CUADRE DE CAJA ---
+    # 1. Suma de transacciones por moneda:
+    #    - total_bs  = suma de transacciones en Bs + fondo_caja_bs
+    #    - total_usd = suma de transacciones en USD (Efectivo USD, Zelle)
+    # 2. Conversión bruta a Bs (si hay tasa):
+    #    - bruto_bs = total_bs + (total_usd * tasa)
+    # 3. Restas y ajustes finales en Bs:
+    #    - total_equivalente_bs = bruto_bs - total_vueltos_bs + total_ingresos_adicionales_bs
+    # 4. Equivalente en USD:
+    #    - total_equivalente_usd = total_equivalente_bs / tasa
     @property
     def total_equivalente_bs(self):
         """Transacciones (con crédito e insumos) − vueltos de caja, en Bs."""
